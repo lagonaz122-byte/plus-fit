@@ -13,10 +13,16 @@ const TABS = ['today', 'training', 'progress', 'profile'];
 const STORAGE_KEY = 'plus-fit:v1';
 const DRAFT_KEY = 'plus-fit:drafts:v1';
 const HOUR = 60 * 60 * 1000;
+const MAX_EXERCISE_LENGTH = 80;
+const UNSPECIFIED_EXERCISE = 'Упражнение не указано';
+const DEFAULT_STEP_GOAL = 8000;
+const MAX_STEPS = 999999;
+const MAX_NOTE_LENGTH = 1000;
 
 function emptyState() {
   return { version: 1, profile: null, nutrition: [], sets: [], weights: [], active: null,
-    settings: { theme: 'auto', sound: true } };
+    settings: { theme: 'auto', sound: true, stepGoal: DEFAULT_STEP_GOAL },
+    lastCheckIn: null, notes: {}, presets: [], steps: {} };
 }
 
 function localDay(value = Date.now()) {
@@ -67,7 +73,11 @@ function validProfile(profile) {
   return profile && ['female', 'male'].includes(profile.sex) && numberIn(profile.age, 18, 120, true)
     && numberIn(profile.height, 80, 250) && numberIn(profile.weight, 25, 400)
     && Object.hasOwn(ACTIVITY, profile.activity) && Object.hasOwn(GOAL, profile.goal)
-    && ['upper', 'whole'].includes(profile.focus) && basalMetabolism(profile) > 0;
+    && ['upper', 'whole'].includes(profile.focus) && basalMetabolism(profile) > 0
+    && (!Object.hasOwn(profile, 'calorieAdjustment') || Number.isFinite(profile.calorieAdjustment))
+    && (!Object.hasOwn(profile, 'priorities') || (Array.isArray(profile.priorities)
+      && profile.priorities.length <= 2 && new Set(profile.priorities).size === profile.priorities.length
+      && profile.priorities.every(group => GROUP_NAMES.has(group))));
 }
 
 function validEntries(rows, validate) {
@@ -81,17 +91,44 @@ function validEntries(rows, validate) {
   });
 }
 
+function validMap(value, validate) {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    && Object.entries(value).every(([key, entry]) => validate(key, entry));
+}
+
+function validFood(row) {
+  return numberIn(row.calories, 0, 20000, true) && numberIn(row.protein, 0, 1000)
+    && row.calories + row.protein > 0;
+}
+
+function validFoodName(name) {
+  return typeof name === 'string' && name.trim().length > 0 && name.length <= 80;
+}
+
 function validState(data) {
   if (!data || data.version !== 1 || (data.profile !== null && !validProfile(data.profile))) return false;
   const { nutrition, sets, weights, active, settings } = data;
   return settings && THEMES.includes(settings.theme) && typeof settings.sound === 'boolean'
-    && validEntries(nutrition, row => numberIn(row.calories, 0, 20000, true)
-      && numberIn(row.protein, 0, 1000) && row.calories + row.protein > 0)
+    && (!Object.hasOwn(settings, 'stepGoal') || numberIn(settings.stepGoal, 1, MAX_STEPS, true))
+    && (!Object.hasOwn(data, 'lastCheckIn') || data.lastCheckIn === null || validDay(data.lastCheckIn))
+    && (!Object.hasOwn(data, 'notes') || validMap(data.notes, (key, value) =>
+      GROUP_NAMES.has(key) && typeof value === 'string' && value.length <= MAX_NOTE_LENGTH))
+    && (!Object.hasOwn(data, 'steps') || validMap(data.steps, (key, value) =>
+      validDay(key) && numberIn(value, 0, MAX_STEPS, true)))
+    && (!Object.hasOwn(data, 'presets') || validEntries(data.presets, row => validFood(row) && validFoodName(row.name)))
+    && validEntries(nutrition, row => validFood(row) && (!Object.hasOwn(row, 'name') || validFoodName(row.name)))
     && validEntries(sets, row => validId(row.session) && GROUP_NAMES.has(row.group)
-      && numberIn(row.weight, 0, 1000) && numberIn(row.reps, 1, 200, true) && numberIn(row.rir, 0, 3, true))
+      && numberIn(row.weight, 0, 1000) && numberIn(row.reps, 1, 200, true) && numberIn(row.rir, 0, 3, true)
+      && (row.exercise == null || (typeof row.exercise === 'string' && row.exercise.length <= MAX_EXERCISE_LENGTH)))
     && validEntries(weights, row => numberIn(row.weight, 25, 400))
     && (active === null || (active && validId(active.id) && validTimestamp(active.startedAt)
       && (active.timerEnd === null || validTimestamp(active.timerEnd))));
+}
+
+function stateWithDefaults(data) {
+  if (!validState(data)) throw new Error('Invalid Plus Fit data');
+  return { ...emptyState(), ...data, settings: { stepGoal: DEFAULT_STEP_GOAL, ...data.settings },
+    profile: data.profile ? { calorieAdjustment: 0, priorities: [], ...data.profile } : null };
 }
 
 function basalMetabolism(profile) {
@@ -100,16 +137,38 @@ function basalMetabolism(profile) {
 }
 
 function targets(profile) {
-  return { calories: Math.round(basalMetabolism(profile) * ACTIVITY[profile.activity] * GOAL[profile.goal]),
+  const baseline = Math.round(basalMetabolism(profile) * ACTIVITY[profile.activity] * GOAL[profile.goal]);
+  return { calories: Math.max(1, baseline + (profile.calorieAdjustment ?? 0)),
     protein: Math.round(profile.weight * 1.8) };
 }
 
 function visibleGroups(profile) {
-  return profile.focus === 'upper' ? GROUPS.filter(([id]) => id !== 'legs') : GROUPS;
+  return profile?.focus === 'upper' ? GROUPS.filter(([id]) => id !== 'legs') : GROUPS;
 }
 
 function visibleSets(data) {
-  return data.profile.focus === 'upper' ? data.sets.filter(row => row.group !== 'legs') : data.sets;
+  return data.profile?.focus === 'upper' ? data.sets.filter(row => row.group !== 'legs') : data.sets;
+}
+
+function volumeGoal(profile, group) {
+  return profile?.priorities?.includes(group) ? { low: 16, high: 20 } : { low: 8, high: 12 };
+}
+
+function exerciseName(value = '') {
+  return (value ?? '').normalize('NFC').trim().replace(/\s+/g, ' ');
+}
+
+function exerciseKey(name) {
+  return exerciseName(name).toLocaleLowerCase('ru-RU');
+}
+
+function exerciseCatalog(rows) {
+  const exercises = new Map();
+  for (const row of rows) {
+    const name = exerciseName(row.exercise);
+    if (name) exercises.set(exerciseKey(name), name);
+  }
+  return exercises;
 }
 
 function aggregateWeek(rows, day) {
@@ -144,10 +203,9 @@ function timeLeft(end, now = Date.now()) {
   return end === null ? 0 : Math.max(0, Math.ceil((end - now) / 1000));
 }
 
-function lastSession(rows, group, excludedSession = null) {
-  const eligible = rows.filter(row => row.group === group && row.session !== excludedSession);
-  const last = eligible.reduce((latest, row) => latest === null || row.at >= latest.at ? row : latest, null);
-  return last ? eligible.filter(row => row.session === last.session) : [];
+function lastSession(rows) {
+  const last = rows.reduce((latest, row) => latest === null || row.at >= latest.at ? row : latest, null);
+  return last ? rows.filter(row => row.session === last.session) : [];
 }
 
 function metrics(rows) {
@@ -160,6 +218,93 @@ function metrics(rows) {
   return { peak, tonnage };
 }
 
+function completedGroupSessions(data, group) {
+  const sessions = new Map();
+  for (const row of data.sets) {
+    if (row.group !== group || row.session === data.active?.id) continue;
+    if (!sessions.has(row.session)) sessions.set(row.session, []);
+    sessions.get(row.session).push(row);
+  }
+  return [...sessions.values()].map(rows => ({
+    ...metrics(rows),
+    last: rows.reduce((time, row) => Math.max(time, row.at), 0),
+    hard: rows.some(row => row.rir <= 1),
+  })).sort((a, b) => b.last - a.last);
+}
+
+function hasPlateau(sessions) {
+  const latest = sessions.slice(0, 3);
+  return latest.length === 3 && latest.every((session, index) => {
+    const preceding = latest[index + 1];
+    return session.hard && (!preceding ||
+      (session.peak <= preceding.peak && session.tonnage <= preceding.tonnage + 1e-7));
+  });
+}
+
+function beatsGroupRecord(data, nextSet) {
+  const history = completedGroupSessions(data, nextSet.group);
+  if (!history.length) return false;
+  const current = metrics(data.sets.filter(row => row.session === nextSet.session && row.group === nextSet.group));
+  const past = history.reduce((record, item) => ({ peak: Math.max(record.peak, item.peak),
+    tonnage: Math.max(record.tonnage, item.tonnage) }), current);
+  return nextSet.weight > past.peak || current.tonnage + nextSet.weight * nextSet.reps > past.tonnage + 1e-7;
+}
+
+function weightByDay(weights) {
+  const daily = new Map();
+  for (const row of weights) {
+    if (!daily.has(row.day) || daily.get(row.day).at <= row.at) daily.set(row.day, row);
+  }
+  return [...daily.values()];
+}
+
+function comparisonWindow(weights, rows, end, days) {
+  const recentStart = shiftDay(end, 1 - days);
+  const previousStart = shiftDay(end, 1 - 2 * days);
+  const period = date => date >= recentStart && date <= end ? 1 : date >= previousStart && date < recentStart ? 0 : -1;
+  const weighIns = [[], []];
+  const training = [0, 0];
+  for (const row of weightByDay(weights)) {
+    const index = period(row.day);
+    if (index >= 0) weighIns[index].push(row.weight);
+  }
+  if (weighIns.some(values => values.length < 2)) return null;
+  for (const row of rows) {
+    const index = period(row.day);
+    if (index >= 0) training[index] += row.weight * row.reps;
+  }
+  const [before, after] = weighIns.map(values => values.reduce((sum, weight) => sum + weight, 0) / values.length);
+  return { before, after, tonnage: training };
+}
+
+function weeklyCheckIn(data, date) {
+  if (!data.profile) return { status: 'profile' };
+  const comparison = comparisonWindow(data.weights, [], date, 7);
+  if (!comparison) return { status: 'insufficient' };
+  const change = (comparison.after - comparison.before) / comparison.before * 100;
+  const nextDate = data.lastCheckIn ? shiftDay(data.lastCheckIn, 7) : null;
+  const locked = nextDate !== null && date < nextDate;
+  const delta = data.profile.goal === 'lose' && change > -.25 + 1e-9 ? -150
+    : data.profile.goal === 'gain' && change < .15 - 1e-9 ? 150 : 0;
+  const canApply = targets(data.profile).calories + delta > 0;
+  return { status: 'ready', ...comparison, change, nextDate, locked, delta, canApply };
+}
+
+function compositionTrend(data, date) {
+  for (const days of [14, 7]) {
+    const comparison = comparisonWindow(data.weights, visibleSets(data), date, days);
+    if (!comparison || comparison.tonnage.some(value => value <= 0)) continue;
+    const change = ((comparison.after / comparison.before) ** (7 / days) - 1) * 100;
+    const [before, after] = comparison.tonnage;
+    const tonnageChange = (after / before - 1) * 100;
+    let status = 'Смешанная динамика';
+    if (change < -1 - 1e-9 && tonnageChange < -1e-9) status = 'Риск перетренированности / дефицит слишком жёсткий';
+    else if (tonnageChange > 1e-9) status = change > .15 + 1e-9 ? 'Качественный набор мышечной массы'
+      : 'Рекомпозиция тела (жир уходит, сила растёт)';
+    return { status, days: days * 2, change, tonnageChange };
+  }
+  return null;
+}
 function progression(rows) {
   if (!rows.length) return null;
   const { peak, tonnage } = metrics(rows);
@@ -178,13 +323,13 @@ function progression(rows) {
     action: comparable ? 'reps' : 'hold' };
 }
 
-function recovery(rows, group, weekly, now) {
-  const recent = lastSession(rows, group);
+function recovery(rows, group, weekly, now, goal) {
+  const recent = lastSession(rows.filter(row => row.group === group));
   const last = recent.reduce((latest, row) => Math.max(latest, row.at), 0);
   const recentlyTrained = recent.length && now - last <
     (recent.length < 4 ? 24 : recent.length < 8 ? 48 : 72) * HOUR;
   if (recentlyTrained) return ['Восстанавливается', 'wait', 2];
-  return weekly < 10 ? ['Нужен стимул', 'ready', 0] : ['Восстановлена', 'recovered', 1];
+  return weekly < goal ? ['Нужен стимул', 'ready', 0] : ['Восстановлена', 'recovered', 1];
 }
 
 // Interface and platform APIs
@@ -213,6 +358,8 @@ let wakeRequest;
 let audioContext;
 let pendingBeep = false;
 let importedState;
+let checkInOpen = false;
+let recordBadgeGroup = null;
 
 function icon(name) {
   return '<svg class="icon" aria-hidden="true"><use href="#i-' + name + '"></use></svg>';
@@ -240,9 +387,7 @@ function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return;
-    const stored = JSON.parse(raw);
-    if (!validState(stored)) throw new Error();
-    state = stored;
+    state = stateWithDefaults(JSON.parse(raw));
   } catch {
     storageDamaged = true;
     reportStorage('Не удалось прочитать данные. Попробуйте импортировать резервную копию JSON.');
@@ -254,14 +399,14 @@ function commit(change, replacing = false) {
   try {
     // Read the latest state before writing, including changes made in another open tab.
     const raw = replacing ? null : localStorage.getItem(STORAGE_KEY);
-    const latest = raw ? JSON.parse(raw) : state;
-    if (!replacing && !validState(latest)) throw new Error();
+    const latest = raw ? stateWithDefaults(JSON.parse(raw)) : state;
     const next = change(latest);
     if (!next) return false;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
     state = next;
     storageDamaged = false;
     reportStorage();
+    requestPersistence();
     return true;
   } catch {
     reportStorage('Не удалось сохранить данные. Проверьте доступность хранилища и свободное место.');
@@ -286,7 +431,11 @@ function formId(form) {
 }
 
 function saveDraft(form) {
-  drafts[formId(form)] = Object.fromEntries(new FormData(form));
+  const values = Object.fromEntries(new FormData(form));
+  for (const field of form.querySelectorAll('input[type="checkbox"][name]')) {
+    values[field.name] = field.checked;
+  }
+  drafts[formId(form)] = values;
   persistDrafts();
 }
 
@@ -299,6 +448,10 @@ function fillForm(form, values) {
   for (const field of form.elements) {
     if (!field.name || !Object.hasOwn(values, field.name)) continue;
     const value = values[field.name];
+    if (field.type === 'checkbox') {
+      field.checked = value === true;
+      continue;
+    }
     if (typeof value !== 'string' && typeof value !== 'number') continue;
     if (field.type === 'radio') field.checked = field.value === String(value);
     else field.value = value;
@@ -334,11 +487,11 @@ function renderDate() {
 }
 
 function show(next, focus = false) {
-  tab = state.profile ? next : 'onboarding';
+  tab = next;
   drafts.tab = tab;
   persistDrafts();
   for (const section of document.querySelectorAll('.screen')) section.hidden = section.id !== 'screen-' + tab;
-  $('#tabbar').hidden = !state.profile;
+  $('#tabbar').hidden = false;
   for (const button of document.querySelectorAll('[data-tab]')) {
     if (button.dataset.tab === tab) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
@@ -364,6 +517,11 @@ function signed(value) {
 }
 
 function renderRing(element, { heading, now, target, unit, volume = false }) {
+  if (target === null) {
+    element.innerHTML = '<div class="goal-total"><h2>' + heading + '</h2><strong class="ring-number">'
+      + pretty(now) + '</strong><p>' + unit + ' сегодня</p></div>';
+    return;
+  }
   const ratio = target ? Math.max(0, Math.min(1, now / target)) : 0;
   const fraction = Math.round(ratio * 100);
   element.innerHTML = '<div class="ring-box' + (volume ? ' ring-volume' : '') + '">'
@@ -378,6 +536,31 @@ function emptyMessage(message) {
   return '<p class="empty-message">' + message + '</p>';
 }
 
+function htmlText(value) {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+}
+
+function foodValues(row) {
+  return pretty(row.calories) + ' ккал' + (row.protein ? ' · ' + pretty(row.protein) + ' г белка' : '');
+}
+
+function renderPresets() {
+  $('#preset-list').innerHTML = state.presets.length ? '<ul class="item-list">' + state.presets.map(row =>
+    '<li class="item-row"><button type="button" class="button secondary preset-label" data-action="use-preset" data-id="'
+    + row.id + '">' + icon('plus') + '<span>' + htmlText(row.name) + '<br><small>' + foodValues(row)
+    + '</small></span></button><button type="button" class="button quiet square" aria-label="Удалить пресет" data-action="delete-preset" data-id="'
+    + row.id + '">' + icon('trash') + '</button></li>').join('') + '</ul>'
+    : emptyMessage('Сохраните блюда, которые часто добавляете.');
+}
+
+function renderSteps() {
+  const count = state.steps[day] ?? 0;
+  const goal = state.settings.stepGoal;
+  $('#steps-summary').textContent = pretty(count) + ' / ' + pretty(goal) + ' шагов';
+  $('#steps-progress').max = goal;
+  $('#steps-progress').value = Math.min(count, goal);
+}
+
 function renderToday() {
   const rows = visibleSets(state);
   const setsToday = rows.filter(row => row.day === day);
@@ -389,30 +572,41 @@ function renderToday() {
   const food = state.nutrition.filter(row => row.day === day).sort((a, b) => b.at - a.at);
   const totals = food.reduce((sum, row) => ({ calories: sum.calories + row.calories,
     protein: sum.protein + row.protein }), { calories: 0, protein: 0 });
-  const goal = targets(state.profile);
+  const goal = state.profile ? targets(state.profile) : null;
   const groups = visibleGroups(state.profile);
   const weekly = aggregateWeek(rows, day);
-  const weeklyTotal = groups.reduce((sum, [group]) => sum + Math.min(weekly.get(group) ?? 0, 10), 0);
-  renderRing($('#calorie-ring'), { heading: 'Калории', now: totals.calories, target: goal.calories, unit: 'ккал' });
-  renderRing($('#volume-ring'), { heading: 'Объём за неделю', now: weeklyTotal, target: groups.length * 10,
+  let weeklyTotal = 0;
+  let weeklyTarget = 0;
+  for (const [group] of groups) {
+    const { low } = volumeGoal(state.profile, group);
+    weeklyTotal += Math.min(weekly.get(group) ?? 0, low);
+    weeklyTarget += low;
+  }
+  renderRing($('#calorie-ring'), { heading: 'Калории', now: totals.calories, target: goal?.calories ?? null, unit: 'ккал' });
+  renderRing($('#volume-ring'), { heading: 'Объём за неделю', now: weeklyTotal, target: weeklyTarget,
     unit: 'подх.', volume: true });
-  $('#protein-summary').textContent = 'Белок: ' + pretty(totals.protein) + ' / ' + pretty(goal.protein) + ' г';
+  $('#protein-summary').textContent = 'Белок: ' + pretty(totals.protein) + (goal ? ' / ' + pretty(goal.protein) : '') + ' г';
+  $('#nutrition-goals').hidden = !!goal;
 
   $('#nutrition-list').innerHTML = food.length ? '<ul class="item-list">' + food.map(row =>
-    '<li class="item-row"><div><strong>' + pretty(row.calories) + ' ккал'
-    + (row.protein ? ' · ' + pretty(row.protein) + ' г белка' : '') + '</strong><small>' + timeLabel.format(row.at)
+    '<li class="item-row"><div><strong>' + (row.name ? htmlText(row.name) + ' · ' : '') + foodValues(row)
+    + '</strong><small>' + timeLabel.format(row.at)
     + '</small></div><button type="button" class="button quiet square" data-action="delete-food" data-id="'
     + row.id + '" aria-label="Удалить запись о питании">' + icon('trash') + '</button></li>').join('') + '</ul>'
     : emptyMessage('Записей о питании сегодня пока нет.');
   const now = Date.now();
   const readiness = groups.map(([group, name]) => {
     const count = weekly.get(group) ?? 0;
-    const [label, style, order] = recovery(rows, group, count, now);
-    return { name, count, label, style, order };
-  }).sort((a, b) => a.order - b.order || a.count - b.count);
+    const goal = volumeGoal(state.profile, group);
+    const [label, style, order] = recovery(rows, group, count, now, goal.low);
+    return { name, count, label, style, order, priority: goal.low === 16 };
+  }).sort((a, b) => a.order - b.order || Number(b.priority) - Number(a.priority) || a.count - b.count);
   $('#recovery-list').innerHTML = '<ul class="item-list">' + readiness.map(row =>
-    '<li class="item-row"><div><strong>' + row.name + '</strong><small>' + row.count + ' подх. за неделю</small>'
+    '<li class="item-row"><div><strong>' + row.name + (row.priority ? ' <span class="badge priority">Приоритет</span>' : '')
+    + '</strong><small>' + row.count + ' подх. за неделю</small>'
     + '</div><span class="badge ' + row.style + '">' + row.label + '</span></li>').join('') + '</ul>';
+  renderPresets();
+  renderSteps();
 }
 
 function updateGroupSelect(select, choice) {
@@ -425,6 +619,77 @@ function updateGroupSelect(select, choice) {
   if (groups.some(([group]) => group === choice)) select.value = choice;
 }
 
+function renderExerciseChoices(rows) {
+  const select = $('#training-exercise');
+  const exercises = exerciseCatalog(rows);
+  const names = [...exercises].sort((a, b) => a[1].localeCompare(b[1], 'ru'));
+  const optionsKey = JSON.stringify(names);
+  const choice = drafts['set-form']?.exercise ?? select.value;
+  if (select.dataset.options !== optionsKey) {
+    select.replaceChildren(new Option('Новое упражнение', ''),
+      ...names.map(([key, name]) => new Option(name, key)));
+    select.dataset.options = optionsKey;
+  }
+  select.value = exercises.has(choice) ? choice : '';
+  $('#exercise-name-field').hidden = !!select.value;
+  $('#exercise-name').disabled = !!select.value;
+}
+
+function setLoad(row) {
+  return pretty(row.weight) + ' кг × ' + row.reps + ' повт.';
+}
+
+function renderExerciseAdvice() {
+  const key = $('#training-exercise').value || exerciseKey($('#exercise-name').value);
+  const advice = $('#training-advice');
+  advice.hidden = !key;
+  if (!key) return;
+  const last = lastSession(visibleSets(state).filter(row => row.session !== state.active?.id
+    && exerciseKey(row.exercise) === key)).sort((a, b) => a.at - b.at);
+  const suggested = progression(last);
+  if (!suggested) {
+    advice.textContent = 'Для этого упражнения пока нет завершённых тренировок.';
+    return;
+  }
+  const { peak, tonnage, weight, reps, goalVolume, delta } = suggested;
+  advice.innerHTML = '<strong>Последняя тренировка · ' + shortDay.format(dateFromDay(last.at(-1).day))
+    + '</strong><p>' + last.map(setLoad).join(' · ') + '</p><p>Пиковый вес ' + pretty(peak)
+    + ' кг · тоннаж ' + pretty(tonnage) + ' кг</p><p>Цель: ' + setLoad({ weight, reps })
+    + ' · тоннаж ' + pretty(goalVolume) + ' кг (' + signed(delta) + ' кг)</p>';
+}
+
+function renderSets(container, rows, deletable = false) {
+  if (!rows.length) {
+    container.innerHTML = emptyMessage('Подходов пока нет.');
+    return;
+  }
+  const list = document.createElement('ul');
+  list.className = 'item-list';
+  for (const row of rows) {
+    const item = document.createElement('li');
+    item.className = 'item-row';
+    const details = document.createElement('div');
+    const name = document.createElement('strong');
+    name.textContent = exerciseName(row.exercise) || UNSPECIFIED_EXERCISE;
+    const load = document.createElement('small');
+    load.textContent = GROUP_NAMES.get(row.group) + ' · ' + setLoad(row) + ' · RIR ' + (row.rir === 3 ? '3+' : row.rir);
+    details.append(name, load);
+    item.append(details);
+    if (deletable) {
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'button quiet square';
+      remove.dataset.action = 'delete-set';
+      remove.dataset.id = row.id;
+      remove.setAttribute('aria-label', 'Удалить подход');
+      remove.innerHTML = icon('trash');
+      item.append(remove);
+    }
+    list.append(item);
+  }
+  container.replaceChildren(list);
+}
+
 function renderTraining() {
   const active = state.active;
   $('#training-empty').hidden = !!active;
@@ -435,25 +700,15 @@ function renderTraining() {
 
   const select = $('#training-group');
   updateGroupSelect(select, drafts['set-form']?.group || select.value);
-  const suggested = progression(lastSession(visibleSets(state), select.value, active.id));
-  const advice = $('#training-advice');
-  if (suggested) {
-    const { peak, tonnage, weight, reps, goalVolume, delta, action } = suggested;
-    const adviceText = action === 'raise' ? 'Новый цикл с большим весом'
-      : action === 'reps' ? 'Добавьте одно повторение при том же весе' : 'Повторите прошлую нагрузку';
-    advice.innerHTML = '<strong>' + adviceText + '</strong><p>Прошлая сессия: пик ' + pretty(peak)
-      + ' кг · тоннаж ' + pretty(tonnage) + ' кг</p><p>Цель: ' + pretty(weight) + ' кг × ' + reps
-      + ' повт. · тоннаж ' + pretty(goalVolume) + ' кг (' + signed(delta) + ' кг)</p>';
-  } else {
-    advice.textContent = 'Запишите первый рабочий подход. Цель появится после завершённой тренировки по этой группе.';
-  }
-  const rows = visibleSets(state).filter(row => row.session === active.id).sort((a, b) => b.at - a.at);
-  $('#sets-list').innerHTML = rows.length ? '<ul class="item-list">' + rows.map(row =>
-    '<li class="item-row"><div><strong>' + GROUP_NAMES.get(row.group) + '</strong><small>'
-    + pretty(row.weight) + ' кг × ' + row.reps + ' · RIR ' + (row.rir === 3 ? '3+' : row.rir)
-    + '</small></div><button type="button" class="button quiet square" data-action="delete-set" data-id="'
-    + row.id + '" aria-label="Удалить подход">' + icon('trash') + '</button></li>').join('') + '</ul>'
-    : emptyMessage('Подходов пока нет.');
+  const rows = visibleSets(state);
+  renderExerciseChoices(rows);
+  renderExerciseAdvice();
+  $('#training-plateau').hidden = !hasPlateau(completedGroupSessions(state, select.value));
+  $('#record-badge').hidden = recordBadgeGroup !== select.value;
+  const note = $('#group-note');
+  const savedNote = state.notes[select.value] ?? '';
+  if (note.value !== savedNote) note.value = savedNote;
+  renderSets($('#sets-list'), rows.filter(row => row.session === active.id).sort((a, b) => b.at - a.at), true);
   renderTimer();
 }
 
@@ -524,6 +779,63 @@ function pointsFrom(map) {
     .map(([date, value]) => ({ day: date, value }));
 }
 
+function renderHistory(rows, days) {
+  const select = $('#history-date');
+  const dates = [...days].sort().reverse();
+  const choice = days.has(select.value) ? select.value : dates[0];
+  $('#history-date-field').hidden = !dates.length;
+  select.replaceChildren(...dates.map(date => new Option(accessibilityDay.format(dateFromDay(date)), date)));
+  if (choice) select.value = choice;
+  renderSets($('#history-list'), rows.filter(row => row.day === choice).sort((a, b) => b.at - a.at));
+}
+
+function renderCheckIn() {
+  $('[data-action="check-in"]').setAttribute('aria-expanded', String(checkInOpen));
+  $('#check-in-result').hidden = !checkInOpen;
+  if (!checkInOpen) return;
+  const check = weeklyCheckIn(state, day);
+  const summary = $('#check-in-summary');
+  const why = $('#check-in-why');
+  const explanation = $('#check-in-explanation');
+  const apply = $('#check-in-apply');
+  $('#check-in-profile').hidden = check.status !== 'profile';
+  why.hidden = explanation.hidden = apply.hidden = true;
+  if (check.status === 'profile') {
+    summary.textContent = 'Для расчёта новой нормы заполните профиль.';
+  } else if (check.status === 'insufficient') {
+    summary.textContent = 'Для точной автокоррекции взвешивайтесь минимум 2–3 раза в неделю';
+  } else {
+    summary.textContent = 'Средний вес: ' + pretty(check.before) + ' → ' + pretty(check.after)
+      + ' кг (' + signed(check.change) + '%).';
+    why.hidden = explanation.hidden = false;
+    const basis = 'Сравниваем средние за две недели, чтобы сгладить суточные колебания веса. ';
+    if (check.locked) {
+      explanation.textContent = basis + 'Следующее изменение доступно с ' + shortDay.format(dateFromDay(check.nextDate)) + '.';
+    } else if (!check.canApply) {
+      explanation.textContent = basis + 'Пересчитайте исходную цель в профиле перед новой коррекцией.';
+    } else if (check.delta) {
+      const direction = check.delta < 0 ? 'Снижение оказалось меньше 0,25%.' : 'Рост оказался меньше 0,15%.';
+      explanation.textContent = basis + direction + ' Предлагаем ' + signed(check.delta)
+        + ' ккал: новая цель ' + pretty(targets(state.profile).calories + check.delta) + ' ккал в день.';
+      apply.hidden = false;
+    } else {
+      explanation.textContent = basis + 'По цели и динамике веса менять норму на этой неделе не требуется.';
+    }
+  }
+}
+
+function renderComposition() {
+  const trend = compositionTrend(state, day);
+  const container = $('#composition-result');
+  if (!trend) {
+    container.innerHTML = '<p>Для сравнения нужны взвешивания и записанный тоннаж в обеих частях периода.</p>';
+    return;
+  }
+  container.innerHTML = '<h3>' + trend.status + '</h3><p>За ' + trend.days + ' дн.: вес '
+    + signed(trend.change) + '% в неделю · тоннаж ' + signed(trend.tonnageChange)
+    + '% между периодами.</p><p>Статус отражает совместную динамику веса и нагрузки. Состав тела этими данными не измеряется.</p>';
+}
+
 function renderProgress() {
   const rows = visibleSets(state);
   const days = new Set(rows.map(row => row.day));
@@ -531,16 +843,21 @@ function renderProgress() {
   const start = weekStart(day);
   $('#progress-summary').textContent = 'Серия: ' + streak + ' дн. · Неделя с ' + shortDay.format(dateFromDay(start));
   renderCalendar(days);
+  renderHistory(rows, days);
+  renderCheckIn();
+  renderComposition();
   const weekly = aggregateWeek(rows, day);
   const groups = visibleGroups(state.profile);
   $('#weekly-list').innerHTML = '<div class="weekly">' + groups.map(([group, name]) => {
     const count = weekly.get(group) ?? 0;
-    const band = count < 10 ? 'low' : count > 20 ? 'high' : '';
-    const description = band === 'low' ? 'Ниже ориентира' : band === 'high' ? 'Выше ориентира' : 'В диапазоне';
-    return '<div class="weekly-line"><div class="weekly-label"><strong>' + name + '</strong>'
-      + '<span class="badge ' + band + '">' + count + ' подх. · ' + description + '</span></div>'
-      + '<div class="weekly-rail" aria-hidden="true"><span class="weekly-fill ' + band + '" style="width:'
-      + Math.min(100, count * 4) + '%"></span></div></div>';
+    const { low, high } = volumeGoal(state.profile, group);
+    const band = count < low ? 'low' : count > high ? 'high' : '';
+    return '<div class="weekly-line"><div class="weekly-label"><strong>' + name
+      + (low === 16 ? ' <span class="badge priority">Приоритет</span>' : '') + '</strong>'
+      + '<span class="badge ' + band + '">' + count + ' подх. · цель ' + low + '–' + high + '</span></div>'
+      + '<div class="weekly-rail" aria-hidden="true" style="--goal-start:' + low / high * 100
+      + '%"><span class="weekly-fill ' + band + '" style="width:'
+      + Math.min(100, count / high * 100) + '%"></span></div></div>';
   }).join('') + '</div>';
 
   const select = $('#chart-group');
@@ -568,32 +885,56 @@ function renderProgress() {
 }
 
 function renderProfile() {
-  const goal = targets(state.profile);
-  $('#profile-targets').innerHTML = '<div class="card target-card"><p>Калории в день</p><strong>'
+  const goal = state.profile ? targets(state.profile) : null;
+  $('#profile-summary').textContent = goal ? 'Цели, настройки и резервная копия.'
+    : 'Заполните профиль, чтобы рассчитать цели по калориям и белку.';
+  $('#profile-targets').hidden = !goal;
+  $('#profile-targets').innerHTML = goal ? '<div class="card target-card"><p>Калории в день</p><strong>'
     + pretty(goal.calories) + ' ккал</strong></div><div class="card target-card"><p>Белок в день</p><strong>'
-    + pretty(goal.protein) + ' г</strong></div>';
+    + pretty(goal.protein) + ' г</strong></div>' : '';
   for (const radio of document.querySelectorAll('[name="theme"]')) radio.checked = radio.value === state.settings.theme;
   $('#sound').checked = state.settings.sound;
+  fillForm($('#step-goal-form'), { goal: state.settings.stepGoal, ...drafts['step-goal-form'] });
+  const adjustment = state.profile?.calorieAdjustment ?? 0;
+  $('#adaptation-controls').hidden = !adjustment;
+  $('#adaptation-summary').textContent = 'Адаптация нормы: ' + signed(adjustment) + ' ккал в день';
 }
 
-function makeProfileForm(container, name) {
+function updatePriorityOptions(form) {
+  const active = new Set(visibleGroups({ focus: form.elements.focus.value }).map(([group]) => group));
+  const options = [...form.querySelectorAll('[data-priority]')];
+  const count = options.filter(input => active.has(input.dataset.priority) && input.checked).length;
+  for (const input of options) {
+    const visible = active.has(input.dataset.priority);
+    input.parentElement.hidden = !visible;
+    input.disabled = !visible || (count >= 2 && !input.checked);
+  }
+}
+
+function refreshProfileForm() {
   const form = $('#profile-fields').content.firstElementChild.cloneNode(true);
-  form.id = name;
-  if (name === 'onboarding-data') form.querySelector('button').textContent = 'Начать пользоваться';
-  container.replaceChildren(form);
+  form.id = 'profile-data';
+  if (!state.profile) form.querySelector('button').textContent = 'Сохранить и рассчитать цели';
+  form.querySelector('.priority-options').innerHTML = GROUPS.map(([group, name]) =>
+    '<label class="priority-option"><input type="checkbox" name="priority-' + group
+    + '" data-priority="' + group + '"><span>' + name + '</span></label>').join('');
+  $('#profile-form').replaceChildren(form);
   fillForm(form, state.profile || {});
-  fillForm(form, drafts[name] || {});
-  return form;
-}
-
-function refreshProfileForms() {
-  makeProfileForm($('#onboarding-form'), 'onboarding-data');
-  makeProfileForm($('#profile-form'), 'profile-data');
+  for (const group of state.profile?.priorities ?? []) form.elements.namedItem('priority-' + group).checked = true;
+  fillForm(form, drafts[form.id] || {});
+  updatePriorityOptions(form);
 }
 
 function saveProfile(form) {
   const fields = Object.fromEntries(new FormData(form));
-  const profile = { ...fields, age: numeric(fields.age), height: numeric(fields.height), weight: numeric(fields.weight) };
+  const priorities = visibleGroups({ focus: fields.focus }).map(([group]) => group)
+    .filter(group => Object.hasOwn(fields, 'priority-' + group));
+  const profile = { sex: fields.sex, age: numeric(fields.age), height: numeric(fields.height), weight: numeric(fields.weight),
+    activity: fields.activity, goal: fields.goal, focus: fields.focus, priorities };
+  if (priorities.length > 2) {
+    formError(form, 'Выберите не более двух приоритетных групп.');
+    return;
+  }
   if (!validProfile(profile)) {
     formError(form, 'Выберите пол и проверьте значения: возраст 18–120 лет, рост 80–250 см, вес 25–400 кг.');
     return;
@@ -603,20 +944,21 @@ function saveProfile(form) {
   if (!commit(latest => {
     const changed = latest.profile?.weight !== profile.weight;
     const weights = changed ? [...latest.weights, { ...entry(now), weight: profile.weight }] : latest.weights;
-    return { ...latest, profile, weights };
+    return { ...latest, profile: { ...latest.profile, ...profile,
+      calorieAdjustment: latest.profile?.calorieAdjustment ?? 0 }, weights };
   })) return;
 
-  requestPersistence();
   clearDraft(form);
-  refreshProfileForms();
+  refreshProfileForm();
   if (first) show('today', true);
   else render();
   toast(first ? 'Профиль готов' : 'Профиль сохранён');
 }
 
-function addNutrition(calories, protein) {
-  if (!numberIn(calories, 0, 20000, true) || !numberIn(protein, 0, 1000) || calories + protein === 0) return false;
+function addNutrition(calories, protein, name) {
+  if (!validFood({ calories, protein })) return false;
   const row = { ...entry(Date.now()), calories, protein };
+  if (name) row.name = name;
   if (!commit(latest => ({ ...latest, nutrition: [...latest.nutrition, row] }))) return false;
   syncDay();
   renderToday();
@@ -628,7 +970,7 @@ function submitNutrition(form) {
   const { calories, protein } = Object.fromEntries(new FormData(form));
   const kcal = numeric(calories);
   const grams = protein.trim() ? numeric(protein) : 0;
-  if (!numberIn(kcal, 0, 20000, true) || !numberIn(grams, 0, 1000) || kcal + grams === 0) {
+  if (!validFood({ calories: kcal, protein: grams })) {
     formError(form, 'Введите целое число калорий (0–20 000) и, если нужно, белок (0–1000 г).');
     return;
   }
@@ -637,6 +979,89 @@ function submitNutrition(form) {
     clearDraft(form);
     formError(form);
   }
+}
+
+function savePreset(form) {
+  const fields = Object.fromEntries(new FormData(form));
+  const preset = { ...entry(Date.now()), name: fields.name.trim(), calories: numeric(fields.calories),
+    protein: fields.protein.trim() ? numeric(fields.protein) : 0 };
+  if (!validFoodName(preset.name) || !validFood(preset)) {
+    formError(form, 'Введите название, целое число калорий и, если нужно, количество белка.');
+    return;
+  }
+  if (!commit(latest => ({ ...latest, presets: [...latest.presets, preset] }))) return;
+  form.reset();
+  clearDraft(form);
+  $('#preset-details').open = false;
+  $('#preset-details summary').focus();
+  renderPresets();
+  toast('Пресет сохранён');
+}
+
+function recordSteps(value, increment = false) {
+  const date = localDay();
+  if (!numberIn(value, 0, MAX_STEPS, true)) return false;
+  const saved = commit(latest => {
+    const steps = increment ? (latest.steps[date] ?? 0) + value : value;
+    if (steps > MAX_STEPS) return null;
+    return { ...latest, steps: { ...latest.steps, [date]: steps } };
+  });
+  if (saved) {
+    syncDay();
+    renderSteps();
+  }
+  return saved;
+}
+
+function submitSteps(form) {
+  const value = numeric(form.elements.steps.value);
+  if (!numberIn(value, 0, MAX_STEPS, true)) {
+    formError(form, 'Введите целое число шагов за сегодня.');
+    return;
+  }
+  if (!recordSteps(value)) return;
+  form.reset();
+  clearDraft(form);
+  toast('Шаги записаны');
+}
+
+function saveStepGoal(form) {
+  const stepGoal = numeric(form.elements.goal.value);
+  if (!numberIn(stepGoal, 1, MAX_STEPS, true)) {
+    formError(form, 'Введите дневную цель целым числом больше нуля.');
+    return;
+  }
+  if (!commit(latest => ({ ...latest, settings: { ...latest.settings, stepGoal } }))) return;
+  clearDraft(form);
+  renderProfile();
+  toast('Цель по шагам сохранена');
+}
+
+function saveWeighIn(form) {
+  const weight = numeric(form.elements.weight.value);
+  if (!numberIn(weight, 25, 400)) {
+    formError(form, 'Введите вес от 25 до 400 кг.');
+    return;
+  }
+  if (!commit(latest => ({ ...latest, weights: [...latest.weights, { ...entry(Date.now()), weight }] }))) return;
+  form.reset();
+  clearDraft(form);
+  syncDay();
+  renderProgress();
+  toast('Вес записан');
+}
+
+function applyCheckIn() {
+  const date = localDay();
+  if (!commit(latest => {
+    const check = weeklyCheckIn(latest, date);
+    if (check.status !== 'ready' || check.locked || !check.delta || !check.canApply) return null;
+    return { ...latest, lastCheckIn: date, profile: { ...latest.profile,
+      calorieAdjustment: latest.profile.calorieAdjustment + check.delta } };
+  })) return;
+  syncDay();
+  renderCheckIn();
+  toast('Новая норма: ' + pretty(targets(state.profile).calories) + ' ккал в день');
 }
 
 function startTraining() {
@@ -651,6 +1076,7 @@ function finishTraining() {
   const session = state.active?.id;
   if (!session || !commit(latest => latest.active?.id === session ? { ...latest, active: null } : null)) return;
   pendingBeep = false;
+  recordBadgeGroup = null;
   updateWakeLock();
   show('today', true);
   toast('Тренировка завершена');
@@ -662,6 +1088,13 @@ function saveSet(form) {
   const weight = numeric(fields.weight);
   const reps = numeric(fields.reps);
   const rir = numeric(fields.rir);
+  const exercises = exerciseCatalog(visibleSets(state));
+  const name = fields.exercise ? exercises.get(fields.exercise) : exerciseName(fields.exerciseName);
+  if (!name || name.length > MAX_EXERCISE_LENGTH) {
+    formError(form, 'Выберите упражнение или введите название до 80 символов.');
+    $('#exercise-name').disabled ? $('#training-exercise').focus() : $('#exercise-name').focus();
+    return;
+  }
   if (!numberIn(weight, 0, 1000) || !numberIn(reps, 1, 200, true) || !numberIn(rir, 0, 3, true)
       || !visibleGroups(state.profile).some(([group]) => group === fields.group)) {
     formError(form, 'Проверьте вес (0–1000 кг), повторения (1–200) и запас повторений.');
@@ -669,17 +1102,28 @@ function saveSet(form) {
   }
   const session = state.active.id;
   const now = Date.now();
-  const row = { ...entry(now), session, group: fields.group, weight, reps, rir };
+  const key = exerciseKey(name);
+  let newRecord = false;
   if (!commit(latest => {
-    if (latest.active?.id !== session || !visibleGroups(latest.profile).some(([group]) => group === row.group)) return null;
+    if (latest.active?.id !== session || !visibleGroups(latest.profile).some(([group]) => group === fields.group)) return null;
+    const exercise = exerciseCatalog(visibleSets(latest)).get(key) || name;
+    const row = { ...entry(now), session, group: fields.group, exercise, weight, reps, rir };
+    newRecord = beatsGroupRecord(latest, row);
     return { ...latest, sets: [...latest.sets, row], active: { ...latest.active, timerEnd: now + restSeconds(reps) * 1000 } };
   })) return;
+  if (newRecord) recordBadgeGroup = fields.group;
   pendingBeep = false;
-  saveDraft(form);
+  $('#exercise-name').value = '';
+  drafts[form.id] = { ...fields, exercise: key, exerciseName: '' };
+  persistDrafts();
   formError(form);
   syncDay();
   renderTraining();
-  toast('Подход записан');
+  if (newRecord && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    $('#record-badge').animate([{ opacity: .2, transform: 'scale(.94)' }, { opacity: 1, transform: 'scale(1)' }],
+      { duration: 230, easing: 'ease-out' });
+  }
+  toast(newRecord ? '🏆 Новый рекорд (PR)!' : 'Подход записан');
 }
 
 function setTimer(seconds) {
@@ -773,8 +1217,7 @@ async function prepareImport(file) {
   if (!file) return;
   try {
     if (file.size > 5 * 1024 * 1024) throw new Error();
-    const candidate = JSON.parse(await file.text());
-    if (!validState(candidate)) throw new Error();
+    const candidate = stateWithDefaults(JSON.parse(await file.text()));
     const dialog = $('#import-confirm');
     if (typeof dialog.showModal === 'function') {
       importedState = candidate;
@@ -790,14 +1233,14 @@ async function prepareImport(file) {
 
 function applyImport(candidate) {
   if (!commit(() => candidate, true)) return;
-  requestPersistence();
   drafts = {};
   persistDrafts();
   pendingBeep = false;
+  recordBadgeGroup = null;
+  checkInOpen = false;
   calendarOffset = 0;
-  $('#nutrition-form').reset();
-  $('#set-form').reset();
-  refreshProfileForms();
+  for (const form of document.querySelectorAll('main form')) form.reset();
+  refreshProfileForm();
   setTheme();
   show('today', true);
   tick();
@@ -851,17 +1294,14 @@ function registerWorker() {
 function onStorage(event) {
   if (event.key !== STORAGE_KEY && event.key !== null) return;
   try {
-    const latest = event.newValue ? JSON.parse(event.newValue) : emptyState();
-    if (!validState(latest)) return;
+    const latest = event.newValue ? stateWithDefaults(JSON.parse(event.newValue)) : emptyState();
     const profileChanged = JSON.stringify(latest.profile) !== JSON.stringify(state.profile);
     state = latest;
     storageDamaged = false;
     reportStorage();
     setTheme();
-    if (profileChanged) refreshProfileForms();
-    if (state.profile && tab === 'onboarding') show('today');
-    else if (!state.profile) show('onboarding');
-    else render();
+    if (profileChanged) refreshProfileForm();
+    render();
     updateWakeLock();
   } catch {}
 }
@@ -869,7 +1309,7 @@ function onStorage(event) {
 function onClick(event) {
   const button = event.target.closest('button');
   if (!button) return;
-  if (TABS.includes(button.dataset.tab) && state.profile) {
+  if (TABS.includes(button.dataset.tab)) {
     if (tab !== button.dataset.tab) show(button.dataset.tab, true);
     return;
   }
@@ -877,7 +1317,34 @@ function onClick(event) {
   switch (action) {
     case 'start': startTraining(); break;
     case 'finish': finishTraining(); break;
+    case 'nutrition-goals': show('profile', true); break;
     case 'calories': addNutrition(Number(value), 0); break;
+    case 'use-preset': {
+      const preset = state.presets.find(row => row.id === recordId);
+      if (preset) addNutrition(preset.calories, preset.protein, preset.name);
+      break;
+    }
+    case 'delete-preset':
+      if (commit(latest => ({ ...latest, presets: latest.presets.filter(row => row.id !== recordId) }))) {
+        renderPresets();
+        toast('Пресет удалён');
+      }
+      break;
+    case 'add-steps':
+      if (!recordSteps(Number(value), true)) formError($('#steps-form'), 'Общее число шагов должно быть не больше 999 999.');
+      else formError($('#steps-form'));
+      break;
+    case 'check-in':
+      checkInOpen = !checkInOpen;
+      renderCheckIn();
+      break;
+    case 'apply-check-in': applyCheckIn(); break;
+    case 'reset-adjustment':
+      if (commit(latest => latest.profile ? { ...latest, profile: { ...latest.profile, calorieAdjustment: 0 } } : null)) {
+        renderProfile();
+        toast('Адаптация сброшена');
+      }
+      break;
     case 'delete-food':
       if (commit(latest => ({ ...latest, nutrition: latest.nutrition.filter(row => row.id !== recordId) }))) {
         renderToday();
@@ -887,6 +1354,7 @@ function onClick(event) {
     case 'delete-set':
       if (commit(latest => latest.active ? { ...latest, sets: latest.sets.filter(row =>
         row.id !== recordId || row.session !== latest.active.id) } : null)) {
+        recordBadgeGroup = null;
         renderTraining();
         toast('Подход удалён');
       }
@@ -919,9 +1387,14 @@ function onChange(event) {
     drafts.chartGroup = field.value;
     persistDrafts();
     renderProgress();
-  } else if (field.id === 'training-group') {
+  } else if (field.id === 'history-date') {
+    renderSets($('#history-list'), visibleSets(state).filter(row => row.day === field.value).sort((a, b) => b.at - a.at));
+  } else if (field.id === 'training-group' || field.id === 'training-exercise') {
     saveDraft(field.form);
     renderTraining();
+  } else if (field.form?.id === 'profile-data' && (field.name === 'focus' || field.dataset.priority)) {
+    updatePriorityOptions(field.form);
+    saveDraft(field.form);
   } else if (field.name === 'theme' || field.id === 'sound') {
     const settings = field.name === 'theme' ? { theme: field.value } : { sound: field.checked };
     if (commit(latest => ({ ...latest, settings: { ...latest.settings, ...settings } }))) {
@@ -942,6 +1415,10 @@ function onSubmit(event) {
   if (form.classList.contains('profile-form')) saveProfile(form);
   else if (form.id === 'nutrition-form') submitNutrition(form);
   else if (form.id === 'set-form') saveSet(form);
+  else if (form.id === 'preset-form') savePreset(form);
+  else if (form.id === 'steps-form') submitSteps(form);
+  else if (form.id === 'step-goal-form') saveStepGoal(form);
+  else if (form.id === 'weigh-in-form') saveWeighIn(form);
 }
 
 function becameVisible() {
@@ -958,10 +1435,11 @@ function becameVisible() {
 
 loadState();
 loadDrafts();
-refreshProfileForms();
+refreshProfileForm();
 setTheme();
 fillForm($('#nutrition-form'), drafts['nutrition-form'] || {});
-if (state.profile) updateGroupSelect($('#training-group'), drafts['set-form']?.group);
+for (const formId of ['preset-form', 'steps-form', 'weigh-in-form']) fillForm($('#' + formId), drafts[formId] || {});
+updateGroupSelect($('#training-group'), drafts['set-form']?.group);
 fillForm($('#set-form'), drafts['set-form'] || {});
 installAppleIcon();
 show(tab);
@@ -974,6 +1452,12 @@ document.addEventListener('change', onChange);
 document.addEventListener('submit', onSubmit);
 document.addEventListener('input', ({ target }) => {
   if (target.form?.id) saveDraft(target.form);
+  if (target.id === 'exercise-name') renderExerciseAdvice();
+  if (target.id === 'group-note' && state.active) {
+    const group = $('#training-group').value;
+    const note = target.value.slice(0, MAX_NOTE_LENGTH);
+    if (GROUP_NAMES.has(group)) commit(latest => ({ ...latest, notes: { ...latest.notes, [group]: note } }));
+  }
 });
 document.addEventListener('pointerdown', () => unlockAudio(true), { passive: true });
 document.addEventListener('keydown', () => unlockAudio(true));
