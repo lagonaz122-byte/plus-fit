@@ -625,18 +625,20 @@ function renderBakiBackground() {
 
   let photo = null;
   try { photo = localStorage.getItem(BAKI_BG_KEY); } catch {}
-  const preview = $('#baki-custom-image');
-  const source = photo?.startsWith(JPEG_DATA_PREFIX) ? photo : null;
-  if (preview.getAttribute('src') !== source) {
-    preview.hidden = true;
-    const thumbnail = $('#baki-background-thumbnail');
-    thumbnail.hidden = true;
-    thumbnail.removeAttribute('src');
-    $('#baki-fighter').hidden = false;
-    if (source) preview.src = source;
-    else preview.removeAttribute('src');
-  }
+  const source = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(photo ?? '') ? photo : '';
+  displayBakiBackground(source);
   $('[data-action="reset-baki-background"]').disabled = photo === null;
+}
+
+function displayBakiBackground(source) {
+  const custom = $('#baki-custom-image');
+  const thumbnail = $('#baki-background-thumbnail');
+  custom.style.backgroundImage = source ? 'url("' + source + '")' : '';
+  custom.hidden = !source;
+  $('#baki-fighter').toggleAttribute('hidden', !!source);
+  thumbnail.hidden = !source;
+  if (!source) thumbnail.removeAttribute('src');
+  else if (thumbnail.getAttribute('src') !== source) thumbnail.src = source;
 }
 
 async function loadImageElement(file) {
@@ -2244,19 +2246,9 @@ function becameVisible() {
   render();
 }
 
-const bakiCustomImage = $('#baki-custom-image');
 bindImagePicker($('#baki-background-file'), saveBakiBackground);
-bakiCustomImage.addEventListener('load', () => {
-  bakiCustomImage.hidden = false;
-  const thumbnail = $('#baki-background-thumbnail');
-  thumbnail.src = bakiCustomImage.src;
-  thumbnail.hidden = false;
-  $('#baki-fighter').hidden = true;
-});
-bakiCustomImage.addEventListener('error', () => {
-  bakiCustomImage.hidden = true;
-  $('#baki-background-thumbnail').hidden = true;
-  $('#baki-fighter').hidden = false;
+$('#baki-background-thumbnail').addEventListener('error', ({ target }) => {
+  if (target.hasAttribute('src') && !target.naturalWidth) displayBakiBackground('');
 });
 loadState();
 loadDrafts();
