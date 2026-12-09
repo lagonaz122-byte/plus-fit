@@ -2163,7 +2163,7 @@ async function notifyRestFinished(session) {
     const worker = registration || await navigator.serviceWorker.getRegistration();
     if (state.active?.id !== session) return;
     await worker?.showNotification('Отдых завершён — пора делать подход!', {
-      icon: './icon-192.png', tag: 'plus-fit-rest-' + session,
+      icon: './plus-fit-192.png', tag: 'plus-fit-rest-' + session,
     });
   } catch {}
 }
@@ -2253,27 +2253,6 @@ function applyImport(candidate) {
   tick();
   updateWakeLock();
   toast('Данные восстановлены');
-}
-
-function installAppleIcon() {
-  try {
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 180;
-    const context = canvas.getContext('2d');
-    if (!context) return;
-    context.fillStyle = '#29345e';
-    context.fillRect(0, 0, 180, 180);
-    context.strokeStyle = '#deff68';
-    context.lineWidth = 18;
-    context.lineCap = 'round';
-    context.beginPath();
-    context.moveTo(64, 90);
-    context.lineTo(116, 90);
-    context.moveTo(90, 64);
-    context.lineTo(90, 116);
-    context.stroke();
-    $('link[rel="apple-touch-icon"]').href = canvas.toDataURL('image/png');
-  } catch {}
 }
 
 function checkRelease(force = false) {
@@ -2506,7 +2485,6 @@ if (window.top === window.self) {
   setTheme();
   fillForm($('#nutrition-form'), drafts['nutrition-form'] || {});
   for (const formId of ['preset-form', 'steps-form', 'cardio-form', 'weigh-in-form']) fillForm($('#' + formId), drafts[formId] || {});
-  installAppleIcon();
   show(state.active ? 'training' : tab);
   tick();
   updateWakeLock();

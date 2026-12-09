@@ -2,7 +2,7 @@
 
 const SCOPE = new URL(self.registration.scope);
 const CACHE_PREFIX = 'plus-fit-shell:' + SCOPE.pathname + ':';
-const CACHE_NAME = CACHE_PREFIX + 'v21';
+const CACHE_NAME = CACHE_PREFIX + 'v24';
 const scripts = ['application/javascript', 'text/javascript'];
 const shell = new Map([
   ['./index.html', ['text/html']],
@@ -11,9 +11,10 @@ const shell = new Map([
   ['./food-scan.js', scripts],
   ['./vendor/zxing.min.js', scripts],
   ['./manifest.json', ['application/json', 'application/manifest+json']],
-  ['./icon-180.png', ['image/png']],
-  ['./icon-192.png', ['image/png']],
-  ['./icon-512.png', ['image/png']],
+  ['./plus-fit-32.png', ['image/png']],
+  ['./apple-touch-icon.png', ['image/png']],
+  ['./plus-fit-192.png', ['image/png']],
+  ['./plus-fit-512.png', ['image/png']],
 ].map(([path, types]) => [new URL(path, SCOPE).href, types]));
 const index = new URL('./index.html', SCOPE).href;
 
