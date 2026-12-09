@@ -58,7 +58,7 @@
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html, body { min-height: 100%; margin: 0; overscroll-behavior-y: contain; }
+html, body { min-height: 100%; margin: 0; overflow: hidden; overscroll-behavior-y: contain; }
 body { background: var(--bg); color: var(--text); -webkit-text-size-adjust: 100%; }
 button, input, select, textarea { font: inherit; }
 input, select, textarea { font-size: 16px; }
@@ -78,10 +78,20 @@ h3 { font-size: .96rem; line-height: 1.25; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .icon { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
+.app-frame {
+  position: relative; z-index: 1;
+  display: grid; grid-template-rows: minmax(0, 1fr) auto;
+  height: 100vh; height: 100dvh;
+}
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  .app-frame { height: 100lvh; }
+}
+.app-scroll { min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; }
+.app-dock { position: relative; z-index: 3; }
 .shell {
   max-width: 960px;
   margin-inline: auto;
-  padding: calc(var(--top) + 17px) max(16px, env(safe-area-inset-right)) calc(var(--bottom) + 105px) max(16px, env(safe-area-inset-left));
+  padding: calc(var(--top) + 17px) max(16px, env(safe-area-inset-right)) 45px max(16px, env(safe-area-inset-left));
 }
 .masthead { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding-block: 0 13px; }
 .wordmark { display: inline-flex; align-items: center; gap: 9px; font-size: 1.04rem; font-weight: 760; letter-spacing: -.035em; white-space: nowrap; }
@@ -244,9 +254,6 @@ legend { padding: 0 0 4px; }
 .toggle input:checked + .switch::after { transform: translateX(17px); }
 
 .tabbar {
-  position: fixed;
-  inset: auto 0 0;
-  z-index: 3;
   background: var(--tab);
   min-height: calc(var(--nav-height) + var(--bottom));
   border-top: 1px solid var(--line);
@@ -263,7 +270,7 @@ legend { padding: 0 0 4px; }
 .tabbar button .icon { width: 22px; height: 22px; }
 .tabbar [aria-current="page"] { color: var(--blue); background: var(--blue-soft); font-weight: 760; }
 .toast {
-  position: fixed; z-index: 5; right: 12px; left: 12px; bottom: calc(var(--bottom) + 69px);
+  position: absolute; z-index: 5; right: 12px; left: 12px; bottom: calc(100% + 9px);
   width: fit-content; max-width: calc(100% - 24px); margin-inline: auto; padding: 9px 13px; border-radius: 11px;
   background: var(--ink); color: #fff; font-size: .84rem; pointer-events: none;
 }
@@ -456,16 +463,16 @@ dialog::backdrop { background: rgb(20 23 34 / .55); }
 .completion-label .completion-check { width: 14px; height: 14px; stroke-width: 2.1; }
 #step-goal-card .completion-label { margin-top: 6px; }
 .rest-bar {
-  position: fixed; z-index: 4; left: max(10px, env(safe-area-inset-left)); right: max(10px, env(safe-area-inset-right));
-  bottom: calc(var(--bottom) + var(--nav-height) + 5px); height: 46px; max-width: 578px; margin-inline: auto;
+  position: absolute; z-index: 4; left: max(10px, env(safe-area-inset-left)); right: max(10px, env(safe-area-inset-right));
+  bottom: calc(100% + 5px); height: 46px; max-width: 578px; margin-inline: auto;
   display: flex; align-items: center; gap: 7px; padding: 0 4px 0 10px; border-radius: 12px;
   border: 1px solid var(--line-strong); background: var(--surface); font-size: .83rem; color: var(--muted);
 }
 .rest-bar > .icon { color: var(--green); width: 19px; height: 19px; }
 .rest-bar strong { margin-inline-start: auto; font-size: 1.1rem; color: var(--text); font-variant-numeric: tabular-nums; }
 .rest-bar .button { font-size: .75rem; }
-body.with-rest-timer .shell { padding-bottom: calc(var(--bottom) + 151px); }
-body.with-rest-timer .toast { bottom: calc(var(--bottom) + 119px); }
+body.with-rest-timer .shell { padding-bottom: 91px; }
+body.with-rest-timer .toast { bottom: calc(100% + 59px); }
 
 .analytics-chart { --metric: var(--chart-weight); }
 .analytics-chart[data-metric="calories"], #insight-changes[data-metric="calories"] { --metric: var(--chart-calories); }
@@ -518,7 +525,7 @@ body.with-rest-timer .toast { bottom: calc(var(--bottom) + 119px); }
 .food-scan-actions :is(#open-barcode, #open-food-photo) span { white-space: nowrap; }
 .food-scan-actions .icon { width: 18px; height: 18px; color: var(--blue); }
 .photo-file-input {
-  position: absolute; width: 1px; height: 1px; opacity: 0;
+  position: absolute; top: 0; left: 0; width: 1px; height: 1px; opacity: 0;
   padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); pointer-events: none;
 }
 .gemini-key-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: end; }
@@ -617,7 +624,6 @@ body.with-rest-timer .toast { bottom: calc(var(--bottom) + 119px); }
   content: ""; position: absolute; inset: 0;
   background: linear-gradient(180deg, rgba(7, 7, 9, .5) 0%, rgba(7, 7, 9, .72) 100%);
 }
-[data-theme="baki"] .shell { position: relative; z-index: 1; }
 [data-theme="baki"] .card,
 [data-theme="baki"] .calorie-capsule {
   background: rgba(17, 17, 22, .86);

@@ -826,7 +826,7 @@ function renderDate() {
 }
 
 function show(next, focus = false) {
-  if (next !== tab || focus) window.scrollTo({ top: 0, behavior: 'instant' });
+  if (next !== tab || focus) $('#app-scroll').scrollTo({ top: 0, behavior: 'instant' });
   tab = next;
   drafts.tab = tab;
   persistDrafts();
@@ -2322,7 +2322,7 @@ function onClick(event) {
   const button = event.target.closest('button');
   if (!button) return;
   if (TABS.includes(button.dataset.tab)) {
-    if (tab !== button.dataset.tab) show(button.dataset.tab, true);
+    if (tab !== button.dataset.tab) show(button.dataset.tab, event.detail === 0);
     return;
   }
   const { action, value, id: recordId } = button.dataset;
