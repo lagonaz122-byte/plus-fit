@@ -826,6 +826,7 @@ function renderDate() {
 }
 
 function show(next, focus = false) {
+  if (next !== tab || focus) window.scrollTo({ top: 0, behavior: 'instant' });
   tab = next;
   drafts.tab = tab;
   persistDrafts();
@@ -836,10 +837,7 @@ function show(next, focus = false) {
     else button.removeAttribute('aria-current');
   }
   render();
-  if (focus) {
-    window.scrollTo(0, 0);
-    $('#screen-' + tab + ' h1').focus({ preventScroll: true });
-  }
+  if (focus) $('#screen-' + tab + ' h1').focus({ preventScroll: true });
 }
 
 function render() {
