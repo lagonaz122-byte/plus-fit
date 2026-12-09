@@ -1,9 +1,9 @@
 'use strict';
 
 const CACHE_PREFIX = 'plus-fit-shell-';
-const CACHE_NAME = CACHE_PREFIX + 'v6';
+const CACHE_NAME = CACHE_PREFIX + 'v7';
 const SCOPE = new URL(self.registration.scope);
-const files = ['./index.html', './style.css', './app.js', './manifest.json',
+const files = ['./index.html', './style.css', './app.js', './food-scan.js', './vendor/zxing.min.js', './manifest.json',
   './icon-180.png', './icon-192.png', './icon-512.png'];
 const shell = new Set(files.map(path => new URL(path, SCOPE).pathname));
 const index = new URL('./index.html', SCOPE).href;

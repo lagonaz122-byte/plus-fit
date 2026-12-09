@@ -1,0 +1,610 @@
+'use strict';
+
+(() => {
+  const OFF_URL = 'https://world.openfoodfacts.org/api/v2/product/';
+  const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+  const barcodeFormats = new Map([
+    ['ean_13', 'EAN_13'], ['ean_8', 'EAN_8'], ['upc_a', 'UPC_A'],
+    ['upc_e', 'UPC_E'], ['itf', 'ITF'], ['code_128', 'CODE_128'],
+  ]);
+  const barcodeDialog = $('#barcode-dialog');
+  const lookupForm = $('#barcode-lookup');
+  const barcodeForm = $('#barcode-product');
+  const barcodeStatus = $('#barcode-status');
+  const startCameraButton = $('#start-barcode-camera');
+  const video = $('#barcode-video');
+  const photoDialog = $('#food-photo-dialog');
+  const photoStatus = $('#food-photo-status');
+  const photoForm = $('#food-photo-result');
+  const photoFile = $('#food-photo-file');
+  const keyForm = $('#gemini-key-form');
+  const keyInput = $('#gemini-key');
+  const keyToggle = $('#gemini-key-toggle');
+
+  let cameraRun = null;
+  let barcodeRequest = null;
+  let photoRequest = null;
+  let zxingBundle;
+  let productCode = null;
+
+  function submitForm(form, handler) {
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      formError(form);
+      handler(event);
+    });
+  }
+
+  function barcodeDigits(value) {
+    const code = String(value).trim().replace(/[\s-]/g, '');
+    return validBarcodeCode(code) ? code : '';
+  }
+
+  // Some readers return an EAN-13 representation of a UPC-A code.
+  function barcodeStorageCode(code) {
+    return code.length === 13 && code.startsWith('0') ? code.slice(1) : code;
+  }
+
+  function nutrient(value, maximum) {
+    const amount = typeof value === 'string' ? numeric(value) : value;
+    return numberIn(amount, 0, maximum) ? amount : null;
+  }
+
+  function foodName(value) {
+    return typeof value === 'string' ? value.trim().slice(0, 80) : '';
+  }
+
+  async function fetchJson(url, options, timeout, controller) {
+    const timer = setTimeout(() => controller.abort(), timeout);
+    try {
+      const response = await fetch(url, { ...options, signal: controller.signal, credentials: 'omit',
+        cache: 'no-store', referrerPolicy: 'no-referrer' });
+      if (!response.ok) {
+        const error = new Error('HTTP response');
+        error.status = response.status;
+        throw error;
+      }
+      return await response.json();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function stopTracks(stream) {
+    if (stream) stream.getTracks().forEach(track => track.stop());
+  }
+
+  function stopCamera() {
+    const run = cameraRun;
+    cameraRun = null;
+    clearTimeout(run?.timeout);
+    stopTracks(run?.stream);
+    video.pause();
+    video.srcObject = null;
+    $('#barcode-camera').hidden = true;
+    startCameraButton.hidden = false;
+  }
+
+  function stopBarcodeRequest() {
+    barcodeRequest?.abort();
+    barcodeRequest = null;
+  }
+
+  function clearBarcode() {
+    productCode = null;
+    barcodeForm.reset();
+    barcodeForm.hidden = true;
+    $('#barcode-controls').hidden = false;
+    $('#another-barcode').hidden = true;
+    formError(barcodeForm);
+  }
+
+  function closeBarcode() {
+    stopCamera();
+    stopBarcodeRequest();
+    clearBarcode();
+    if (barcodeDialog.open) barcodeDialog.close();
+  }
+
+  async function nativeDetector() {
+    try {
+      if (!('BarcodeDetector' in window)) return null;
+      const formats = [...barcodeFormats.keys()];
+      const supported = typeof window.BarcodeDetector.getSupportedFormats === 'function'
+        ? await window.BarcodeDetector.getSupportedFormats() : formats;
+      const enabled = formats.filter(format => supported.includes(format));
+      return enabled.length ? new window.BarcodeDetector({ formats: enabled }) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function loadZxing() {
+    if (window.ZXing?.MultiFormatReader) return Promise.resolve(window.ZXing);
+    if (!zxingBundle) {
+      // @zxing/library 0.23.0, Apache-2.0. See ./vendor/zxing.LICENSE.
+      const script = document.createElement('script');
+      script.src = './vendor/zxing.min.js';
+      zxingBundle = new Promise((resolve, reject) => {
+        script.onload = () => window.ZXing?.MultiFormatReader ? resolve(window.ZXing) : reject(new Error('ZXing'));
+        script.onerror = () => reject(new Error('ZXing'));
+        document.head.append(script);
+      }).catch(error => {
+        script.remove();
+        zxingBundle = null;
+        throw error;
+      });
+    }
+    return zxingBundle;
+  }
+
+  async function decodeZxing(run) {
+    if (!run.reader) {
+      const lib = await loadZxing();
+      if (cameraRun !== run) return '';
+      const hints = new Map([[lib.DecodeHintType.POSSIBLE_FORMATS,
+        [...barcodeFormats.values()].map(format => lib.BarcodeFormat[format])]]);
+      hints.set(lib.DecodeHintType.TRY_HARDER, true);
+      const canvas = document.createElement('canvas');
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      if (!context) throw new Error('Canvas');
+      const reader = new lib.MultiFormatReader();
+      reader.setHints(hints);
+      run.reader = { lib, canvas, context, reader };
+    }
+    const { lib, canvas, context, reader } = run.reader;
+    const scale = Math.min(1, 960 / Math.max(video.videoWidth, video.videoHeight));
+    const width = Math.max(1, Math.round(video.videoWidth * scale));
+    const height = Math.max(1, Math.round(video.videoHeight * scale));
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    context.drawImage(video, 0, 0, width, height);
+    try {
+      const bitmap = new lib.BinaryBitmap(new lib.HybridBinarizer(new lib.HTMLCanvasElementLuminanceSource(canvas)));
+      return barcodeDigits(reader.decodeWithState(bitmap).getText());
+    } catch (error) {
+      if (error instanceof lib.NotFoundException || error instanceof lib.ChecksumException ||
+          error instanceof lib.FormatException) return '';
+      throw error;
+    } finally {
+      reader.reset();
+    }
+  }
+
+  async function scanFrame(run) {
+    if (cameraRun !== run || document.hidden) return;
+    let code = '';
+    if (video.readyState >= 2 && video.videoWidth && video.videoHeight) {
+      if (run.detector) {
+        try {
+          const hits = await run.detector.detect(video);
+          code = hits.map(hit => barcodeDigits(hit.rawValue)).find(Boolean) ?? '';
+        } catch {
+          run.detector = null;
+        }
+      }
+      if (!code && !run.fallbackFailed && (!run.detector || ++run.frames % 10 === 0) && cameraRun === run) {
+        try {
+          code = await decodeZxing(run);
+        } catch {
+          if (cameraRun !== run) return;
+          run.fallbackFailed = true;
+        }
+      }
+    }
+    if (cameraRun !== run || document.hidden) return;
+    if (code) {
+      void lookupBarcode(code);
+    } else if (run.fallbackFailed && !run.detector) {
+      stopCamera();
+      barcodeStatus.textContent = 'Не удалось запустить распознавание. Введите цифры штрих-кода вручную.';
+    } else {
+      run.timeout = setTimeout(() => { void scanFrame(run); }, 160);
+    }
+  }
+
+  async function startCamera() {
+    if (!barcodeDialog.open || document.hidden) return;
+    stopCamera();
+    stopBarcodeRequest();
+    clearBarcode();
+    if (!navigator.mediaDevices?.getUserMedia) {
+      barcodeStatus.textContent = 'Камера недоступна в этом браузере. Введите штрих-код вручную.';
+      return;
+    }
+
+    const run = { stream: null, detector: null, reader: null, timeout: null, frames: 0, fallbackFailed: false };
+    cameraRun = run;
+    startCameraButton.hidden = true;
+    barcodeStatus.textContent = 'Ожидаем доступ к камере…';
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false,
+      });
+      if (cameraRun !== run || document.hidden || !barcodeDialog.open) {
+        stopTracks(stream);
+        return;
+      }
+      run.stream = stream;
+      video.muted = true;
+      video.srcObject = stream;
+      $('#barcode-camera').hidden = false;
+      await video.play();
+      run.detector = await nativeDetector();
+      if (cameraRun !== run || document.hidden) return;
+      barcodeStatus.textContent = 'Поместите штрих-код в рамку.';
+      void scanFrame(run);
+    } catch {
+      if (cameraRun !== run) return;
+      stopCamera();
+      barcodeStatus.textContent = 'Не удалось открыть камеру. Проверьте разрешение или введите штрих-код вручную.';
+    }
+  }
+
+  function parseOff(payload, code) {
+    if (Number(payload?.status) !== 1 || !payload.product) return null;
+    const product = payload.product;
+    return {
+      name: foodName(product.product_name_ru) || foodName(product.product_name) || 'Продукт ' + code,
+      calories: nutrient(product.nutriments?.['energy-kcal_100g'], 20000),
+      protein: nutrient(product.nutriments?.proteins_100g, 1000),
+    };
+  }
+
+  function barcodeNutrients() {
+    const data = Object.fromEntries(new FormData(barcodeForm));
+    return { name: foodName(data.name), calories: numeric(data.calories), protein: numeric(data.protein) };
+  }
+
+  function scalePortion(product, grams) {
+    if (!validBarcodeProduct(product) || !numberIn(grams, .01, 100000)) return null;
+    const food = { name: product.name, calories: Math.round(product.calories * grams / 100),
+      protein: Math.round(product.protein * grams) / 100 };
+    return validFood(food) ? food : null;
+  }
+
+  function updatePortion() {
+    const grams = numeric(barcodeForm.elements.grams.value);
+    const food = scalePortion(barcodeNutrients(), grams);
+    $('#barcode-portion').textContent = food
+      ? 'Порция ' + pretty(grams) + ' г · ' + pretty(food.calories) + ' ккал · ' + pretty(food.protein) + ' г белка'
+      : '';
+  }
+
+  function showBarcodeProduct(code, product, message) {
+    productCode = barcodeStorageCode(code);
+    fillForm(barcodeForm, {
+      name: product?.name ?? 'Продукт ' + code,
+      calories: product?.calories ?? '',
+      protein: product?.protein ?? '',
+      grams: 100,
+    });
+    barcodeStatus.textContent = message;
+    $('#barcode-controls').hidden = true;
+    barcodeForm.hidden = false;
+    $('#another-barcode').hidden = false;
+    $('#save-barcode-product').hidden = validBarcodeProduct(product);
+    updatePortion();
+    barcodeForm.scrollIntoView({ block: 'nearest' });
+  }
+
+  async function lookupBarcode(value) {
+    const code = barcodeDigits(value);
+    if (!code) {
+      formError(lookupForm, 'Введите от 6 до 14 цифр штрих-кода.');
+      return;
+    }
+    stopCamera();
+    stopBarcodeRequest();
+    clearBarcode();
+    formError(lookupForm);
+    lookupForm.elements.code.value = code;
+    const local = state.barcodeProducts[barcodeStorageCode(code)];
+    if (local) {
+      showBarcodeProduct(code, local, 'Найдена сохранённая карточка продукта.');
+      return;
+    }
+    if (navigator.onLine === false) {
+      showBarcodeProduct(code, null, 'Нет сети. Введите данные с упаковки, чтобы привязать их к штрих-коду.');
+      return;
+    }
+
+    const request = new AbortController();
+    barcodeRequest = request;
+    barcodeStatus.textContent = 'Ищем продукт в Open Food Facts…';
+    try {
+      const data = await fetchJson(OFF_URL + code + '.json?fields=product_name,product_name_ru,nutriments',
+        {}, 6000, request);
+      if (barcodeRequest !== request || !barcodeDialog.open) return;
+      const product = parseOff(data, code);
+      const message = !product ? 'Продукт не найден. Введите данные с упаковки.'
+        : validBarcodeProduct(product) ? 'Продукт найден в Open Food Facts.'
+          : 'В карточке отсутствуют некоторые значения. Уточните их по упаковке.';
+      showBarcodeProduct(code, product, message);
+    } catch (error) {
+      if (barcodeRequest !== request || !barcodeDialog.open) return;
+      const message = error.status === 404 ? 'Продукт не найден. Введите данные с упаковки.'
+        : 'База не ответила. Введите данные с упаковки или повторите поиск.';
+      showBarcodeProduct(code, null, message);
+    } finally {
+      if (barcodeRequest === request) barcodeRequest = null;
+    }
+  }
+
+  function saveBarcodeProduct(action) {
+    const product = barcodeNutrients();
+    if (!productCode || !validBarcodeProduct(product)) {
+      formError(barcodeForm, 'Введите название, калории и белок на 100 г.');
+      return;
+    }
+    const link = { code: productCode, product };
+    if (action === 'link') {
+      if (commit(latest => ({ ...latest, barcodeProducts: { ...latest.barcodeProducts, [link.code]: product } }))) {
+        $('#save-barcode-product').hidden = true;
+        barcodeStatus.textContent = 'Продукт привязан к штрих-коду на этом устройстве.';
+      }
+      return;
+    }
+    const food = scalePortion(product, numeric(barcodeForm.elements.grams.value));
+    if (!food) {
+      formError(barcodeForm, 'Проверьте массу порции и рассчитанные значения.');
+      return;
+    }
+    if (action === 'preset') {
+      if (!storeFood('presets', food, link)) return;
+      renderPresets();
+      toast('Порция сохранена в пресеты');
+    } else if (!addNutrition(food.calories, food.protein, food.name, link)) {
+      return;
+    }
+    closeBarcode();
+  }
+
+  function openBarcode() {
+    if (barcodeDialog.open) return;
+    lookupForm.reset();
+    formError(lookupForm);
+    clearBarcode();
+    barcodeDialog.showModal();
+    void startCamera();
+  }
+
+  function readKey() {
+    try { return (localStorage.getItem(GEMINI_KEY_STORAGE) ?? '').trim(); }
+    catch { return ''; }
+  }
+
+  function hideKey() {
+    keyInput.type = 'password';
+    keyToggle.textContent = 'Показать';
+  }
+
+  function refreshKey() {
+    keyInput.value = readKey();
+    hideKey();
+  }
+
+  function saveKey() {
+    const key = keyInput.value.trim();
+    const status = $('#gemini-key-status');
+    try {
+      if (key) localStorage.setItem(GEMINI_KEY_STORAGE, key);
+      else localStorage.removeItem(GEMINI_KEY_STORAGE);
+      keyInput.value = key;
+      hideKey();
+      status.textContent = key ? 'Ключ сохранён на этом устройстве.' : 'Ключ удалён с этого устройства.';
+    } catch {
+      status.textContent = 'Не удалось сохранить ключ. Проверьте настройки хранилища браузера.';
+    }
+  }
+
+  function choosePhoto() {
+    if (readKey()) {
+      photoFile.value = '';
+      photoFile.click();
+      return;
+    }
+    photoForm.hidden = true;
+    $('#retry-food-photo').hidden = true;
+    photoStatus.textContent = 'Добавьте бесплатный API-ключ Gemini в настройках профиля.';
+    $('#food-photo-settings').hidden = false;
+    if (!photoDialog.open) photoDialog.showModal();
+  }
+
+  function loadPhotoImage(url) {
+    return new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = reject;
+      image.src = url;
+    });
+  }
+
+  async function compressPhoto(file) {
+    let source;
+    let objectUrl;
+    try {
+      if (typeof createImageBitmap === 'function') {
+        try { source = await createImageBitmap(file); } catch {}
+      }
+      if (!source) {
+        objectUrl = URL.createObjectURL(file);
+        source = await loadPhotoImage(objectUrl);
+      }
+      const width = source.naturalWidth || source.width;
+      const height = source.naturalHeight || source.height;
+      if (!width || !height) throw new Error('Image size');
+      const scale = Math.min(1, 800 / Math.max(width, height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Canvas');
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(source, 0, 0, canvas.width, canvas.height);
+      const encoded = canvas.toDataURL('image/jpeg', 0.7);
+      if (!encoded.startsWith('data:image/jpeg;base64,')) throw new Error('Image encoding');
+      return encoded.slice('data:image/jpeg;base64,'.length);
+    } finally {
+      source?.close?.();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    }
+  }
+
+  function parseGemini(response) {
+    const parts = response?.candidates?.[0]?.content?.parts;
+    if (!Array.isArray(parts)) throw new Error('Empty estimate');
+    const data = JSON.parse(parts.filter(part => !part.thought && typeof part.text === 'string')
+      .map(part => part.text).join(''));
+    if (!numberIn(data?.calories, 0, 20000) || !numberIn(data?.protein, 0, 1000)) throw new Error('Invalid estimate');
+    const food = { name: foodName(data.name), calories: Math.round(data.calories),
+      protein: Math.round(data.protein * 100) / 100 };
+    if (!validFoodName(food.name) || !validFood(food)) throw new Error('Invalid estimate');
+    return food;
+  }
+
+  function geminiError(error) {
+    if (error.status === 400 || error.status === 401 || error.status === 403) {
+      return 'Gemini отклонил запрос. Проверьте API-ключ и доступ проекта к Gemini API.';
+    }
+    if (error.status === 429) return 'Лимит Gemini исчерпан. Попробуйте позже.';
+    if (error.name === 'AbortError') return 'Gemini не ответил вовремя. Попробуйте ещё раз.';
+    return 'Не удалось получить оценку Gemini. Проверьте подключение, VPN или API-ключ.';
+  }
+
+  async function analyzePhoto(file) {
+    const key = readKey();
+    if (!file) return;
+    if (!key) return choosePhoto();
+
+    photoRequest?.abort();
+    const request = new AbortController();
+    photoRequest = request;
+    photoForm.reset();
+    photoForm.hidden = true;
+    formError(photoForm);
+    $('#retry-food-photo').hidden = true;
+    $('#food-photo-settings').hidden = true;
+    photoStatus.textContent = 'Подготавливаем фото…';
+    if (!photoDialog.open) photoDialog.showModal();
+    let data;
+    try {
+      data = await compressPhoto(file);
+    } catch {
+      if (photoRequest !== request) return;
+      photoRequest = null;
+      photoStatus.textContent = 'Не удалось открыть фото. Попробуйте другое изображение, например JPEG или PNG.';
+      $('#retry-food-photo').hidden = false;
+      return;
+    }
+    if (photoRequest !== request || !photoDialog.open) return;
+    photoStatus.textContent = 'Gemini оценивает порцию…';
+    try {
+      const response = await fetchJson(GEMINI_URL + '?key=' + encodeURIComponent(key), {
+        method: 'POST',
+        redirect: 'error',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [
+            { text: 'Оцени всю видимую порцию блюда по фото. Верни строго JSON с полями name (название по-русски), calories (ккал), protein (граммы белка). Калории и белок укажи числами.' },
+            { inlineData: { mimeType: 'image/jpeg', data } },
+          ] }],
+          generationConfig: { responseMimeType: 'application/json' },
+        }),
+      }, 35000, request);
+      if (photoRequest !== request || !photoDialog.open) return;
+      const food = parseGemini(response);
+      fillForm(photoForm, food);
+      photoStatus.textContent = 'Это оценка по фото. Уточните порцию и значения перед записью.';
+      photoForm.hidden = false;
+    } catch (error) {
+      if (photoRequest !== request || !photoDialog.open) return;
+      photoStatus.textContent = geminiError(error);
+    } finally {
+      if (photoRequest === request) {
+        photoRequest = null;
+        $('#retry-food-photo').hidden = false;
+      }
+    }
+  }
+
+  function closePhoto() {
+    photoRequest?.abort();
+    photoRequest = null;
+    photoFile.value = '';
+    if (photoDialog.open) photoDialog.close();
+  }
+
+  refreshKey();
+  submitForm(keyForm, saveKey);
+  keyToggle.addEventListener('click', () => {
+    const showKey = keyInput.type === 'password';
+    keyInput.type = showKey ? 'text' : 'password';
+    keyToggle.textContent = showKey ? 'Скрыть' : 'Показать';
+  });
+  window.addEventListener('storage', event => {
+    if (event.key === GEMINI_KEY_STORAGE || event.key === null) refreshKey();
+  });
+
+  $('#open-barcode').addEventListener('click', openBarcode);
+  $('#close-barcode').addEventListener('click', closeBarcode);
+  barcodeDialog.addEventListener('cancel', closeBarcode);
+  barcodeDialog.addEventListener('close', () => {
+    if (!barcodeDialog.open) closeBarcode();
+  });
+  startCameraButton.addEventListener('click', () => { void startCamera(); });
+  $('#another-barcode').addEventListener('click', () => {
+    clearBarcode();
+    lookupForm.reset();
+    formError(lookupForm);
+    barcodeStatus.textContent = 'Включите камеру или введите штрих-код вручную.';
+    lookupForm.elements.code.focus();
+  });
+  submitForm(lookupForm, () => { void lookupBarcode(lookupForm.elements.code.value); });
+  submitForm(barcodeForm, event => saveBarcodeProduct(event.submitter?.value ?? 'diary'));
+  barcodeForm.addEventListener('input', updatePortion);
+
+  $('#open-food-photo').addEventListener('click', choosePhoto);
+  $('#retry-food-photo').addEventListener('click', choosePhoto);
+  $('#close-food-photo').addEventListener('click', closePhoto);
+  photoDialog.addEventListener('cancel', closePhoto);
+  photoDialog.addEventListener('close', () => {
+    if (!photoDialog.open) closePhoto();
+  });
+  $('#food-photo-settings').addEventListener('click', () => {
+    closePhoto();
+    show('profile', true);
+    keyInput.focus();
+  });
+  photoFile.addEventListener('change', () => {
+    const file = photoFile.files[0];
+    photoFile.value = '';
+    void analyzePhoto(file);
+  });
+  submitForm(photoForm, () => {
+    const fields = Object.fromEntries(new FormData(photoForm));
+    const food = { name: foodName(fields.name), calories: numeric(fields.calories), protein: numeric(fields.protein) };
+    if (!validFoodName(food.name) || !validFood(food)) {
+      formError(photoForm, 'Проверьте название, калории и белок.');
+      return;
+    }
+    if (addNutrition(food.calories, food.protein, food.name)) closePhoto();
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden || !cameraRun) return;
+    stopCamera();
+    barcodeStatus.textContent = 'Камера остановлена. Включите её снова или введите цифры.';
+  });
+  window.addEventListener('pagehide', () => {
+    stopCamera();
+    stopBarcodeRequest();
+    photoRequest?.abort();
+    photoRequest = null;
+    hideKey();
+  });
+})();

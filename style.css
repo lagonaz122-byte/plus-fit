@@ -429,3 +429,24 @@ body.with-rest-timer .toast { bottom: calc(var(--bottom) + 119px); }
 .insight-row svg { width: 50px; height: 19px; }
 .insight-row svg path { stroke: var(--metric); stroke-width: 1.8; fill: none; stroke-linecap: round; }
 .insight-row svg .spark-axis { stroke: var(--line-strong); stroke-width: 1; }
+
+.food-scan-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-top: 9px; }
+.food-scan-actions .icon { width: 18px; height: 18px; color: var(--blue); }
+.gemini-key-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: end; }
+.gemini-key-field input { margin-top: 0; }
+#gemini-key-status:empty { display: none; }
+.scan-dialog {
+  max-height: calc(100dvh - var(--top) - var(--bottom) - 24px);
+  overscroll-behavior: contain;
+  overflow-y: auto;
+  padding: 13px;
+}
+.scan-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.scan-heading .button { margin-inline-end: -4px; }
+.scan-camera { position: relative; overflow: hidden; aspect-ratio: 16 / 10; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; }
+.scan-camera video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.scan-reticle { position: absolute; inset: 30% 9%; border: 2px solid #e6d8ff; border-radius: 11px; box-shadow: 0 0 0 140px rgba(9, 10, 15, .24); pointer-events: none; }
+.scan-result { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.scan-dialog .scan-result p, .scan-dialog form .form-error { margin: 0; }
+.scan-dialog form .form-error { color: var(--red); }
+.scan-source { display: inline-flex; align-items: center; min-height: 44px; margin-top: 3px; color: var(--blue); font-size: .79rem; }

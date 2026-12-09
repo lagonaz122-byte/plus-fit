@@ -11,6 +11,7 @@ const GOAL = { lose: .85, maintain: 1, gain: 1.1 };
 const THEMES = ['auto', 'light', 'dark'];
 const TABS = ['today', 'training', 'progress', 'profile'];
 const STORAGE_KEY = 'plus-fit:v1';
+const GEMINI_KEY_STORAGE = 'plusfit_gemini_key';
 const DRAFT_KEY = 'plus-fit:drafts:v1';
 const HOUR = 60 * 60 * 1000;
 const MAX_EXERCISE_LENGTH = 80;
@@ -28,7 +29,7 @@ const TRAINING_GOAL_LABEL = { lose: 'Сушка', maintain: 'Поддержан�
 function emptyState() {
   return { version: 1, profile: null, nutrition: [], sets: [], weights: [], active: null,
     settings: { theme: 'dark', sound: true, stepGoal: DEFAULT_STEP_GOAL },
-    lastCheckIn: null, notes: {}, presets: [], steps: {} };
+    lastCheckIn: null, notes: {}, presets: [], steps: {}, barcodeProducts: {} };
 }
 
 function localDay(value = Date.now()) {
@@ -104,11 +105,20 @@ function validMap(value, validate) {
 
 function validFood(row) {
   return numberIn(row.calories, 0, 20000, true) && numberIn(row.protein, 0, 1000)
-    && row.calories + row.protein > 0;
+    && (row.calories + row.protein > 0 || validFoodName(row.name));
 }
 
 function validFoodName(name) {
   return typeof name === 'string' && name.trim().length > 0 && name.length <= 80;
+}
+
+function validBarcodeCode(code) {
+  return typeof code === 'string' && /^\d{6,14}$/.test(code);
+}
+
+function validBarcodeProduct(product) {
+  return product && validFoodName(product.name) && numberIn(product.calories, 0, 20000)
+    && numberIn(product.protein, 0, 1000);
 }
 
 function validSetDraft(value) {
@@ -133,6 +143,8 @@ function validState(data) {
     && (!Object.hasOwn(data, 'steps') || validMap(data.steps, (key, value) =>
       validDay(key) && numberIn(value, 0, MAX_STEPS, true)))
     && (!Object.hasOwn(data, 'presets') || validEntries(data.presets, row => validFood(row) && validFoodName(row.name)))
+    && (!Object.hasOwn(data, 'barcodeProducts') || validMap(data.barcodeProducts, (code, product) =>
+      validBarcodeCode(code) && validBarcodeProduct(product)))
     && validEntries(nutrition, row => validFood(row) && (!Object.hasOwn(row, 'name') || validFoodName(row.name)))
     && validEntries(sets, row => validId(row.session) && GROUP_NAMES.has(row.group)
       && numberIn(row.weight, 0, 1000) && numberIn(row.reps, 1, 200, true) && numberIn(row.rir, 0, 3, true)
@@ -1227,11 +1239,20 @@ function saveProfile(form) {
   toast(first ? 'Профиль готов' : 'Профиль сохранён');
 }
 
-function addNutrition(calories, protein, name) {
-  if (!validFood({ calories, protein })) return false;
-  const row = { ...entry(Date.now()), calories, protein };
-  if (name) row.name = name;
-  if (!commit(latest => ({ ...latest, nutrition: [...latest.nutrition, row] }))) return false;
+function storeFood(collection, food, barcodeLink) {
+  if (!validFood(food) || (barcodeLink &&
+      (!validBarcodeCode(barcodeLink.code) || !validBarcodeProduct(barcodeLink.product)))) return false;
+  const row = { ...entry(Date.now()), ...food };
+  return commit(latest => ({
+    ...latest,
+    [collection]: [...latest[collection], row],
+    barcodeProducts: barcodeLink ? { ...latest.barcodeProducts, [barcodeLink.code]: barcodeLink.product } : latest.barcodeProducts,
+  }));
+}
+
+function addNutrition(calories, protein, name, barcodeLink) {
+  const food = name ? { calories, protein, name } : { calories, protein };
+  if (!storeFood('nutrition', food, barcodeLink)) return false;
   syncDay();
   renderToday();
   toast('Запись добавлена');
@@ -1255,13 +1276,13 @@ function submitNutrition(form) {
 
 function savePreset(form) {
   const fields = Object.fromEntries(new FormData(form));
-  const preset = { ...entry(Date.now()), name: fields.name.trim(), calories: numeric(fields.calories),
+  const preset = { name: fields.name.trim(), calories: numeric(fields.calories),
     protein: fields.protein.trim() ? numeric(fields.protein) : 0 };
   if (!validFoodName(preset.name) || !validFood(preset)) {
     formError(form, 'Введите название, целое число калорий и, если нужно, количество белка.');
     return;
   }
-  if (!commit(latest => ({ ...latest, presets: [...latest.presets, preset] }))) return;
+  if (!storeFood('presets', preset)) return;
   form.reset();
   clearDraft(form);
   $('#preset-details').open = false;
@@ -1530,7 +1551,8 @@ function updateWakeLock() {
 }
 
 function exportData() {
-  const backup = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+  const backup = new Blob([JSON.stringify(state, (key, value) => key === GEMINI_KEY_STORAGE ? undefined : value, 2)],
+    { type: 'application/json' });
   const href = URL.createObjectURL(backup);
   const link = document.createElement('a');
   link.href = href;
@@ -1802,6 +1824,7 @@ document.addEventListener('click', onClick);
 document.addEventListener('change', onChange);
 document.addEventListener('submit', onSubmit);
 document.addEventListener('input', ({ target }) => {
+  if (target.form?.hasAttribute('data-food-scan')) return;
   if (target.form?.id === 'set-form') {
     saveSetDraft(target.form);
     if (target.name === 'weight') renderWarmUp();

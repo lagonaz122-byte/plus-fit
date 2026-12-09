@@ -14,6 +14,7 @@
   <link rel="icon" sizes="192x192" href="./icon-192.png">
   <link rel="stylesheet" href="./style.css">
   <script src="./app.js" defer></script>
+  <script src="./food-scan.js" defer></script>
 </head>
 <body>
   <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -30,6 +31,9 @@
     <symbol id="i-food" viewBox="0 0 24 24"><path d="M4 4v5a3 3 0 0 0 6 0V4M7 4v16m13-16c-4 1-5 5-5 9h5m0-9v16"/></symbol>
     <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 3v12m-5-7 5-5 5 5M5 14v5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5"/></symbol>
     <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M5 14v5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5"/></symbol>
+    <symbol id="i-barcode" viewBox="0 0 24 24"><path d="M8 3H4a1 1 0 0 0-1 1v4m13-5h4a1 1 0 0 1 1 1v4M3 16v4a1 1 0 0 0 1 1h4m13-5v4a1 1 0 0 1-1 1h-4M7 8v8m3-8v8m4-8v8m3-8v8"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M3 8a2 2 0 0 1 2-2h3l2-2h4l2 2h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
   </svg>
 
   <div class="shell">
@@ -66,6 +70,10 @@
           </article>
           <article class="card roomy nutrition-card" aria-labelledby="nutrition-title">
             <h2 id="nutrition-title" tabindex="-1">Питание</h2>
+            <div class="food-scan-actions">
+              <button type="button" class="button secondary" id="open-barcode"><svg class="icon" aria-hidden="true"><use href="#i-barcode"></use></svg>Штрих-код</button>
+              <button type="button" class="button secondary" id="open-food-photo"><svg class="icon" aria-hidden="true"><use href="#i-camera"></use></svg>Фото еды</button>
+            </div>
             <button type="button" id="nutrition-goals" class="button secondary wide" data-action="nutrition-goals" hidden>Рассчитать цели по питанию</button>
             <section class="presets" aria-labelledby="presets-title">
               <h3 id="presets-title">Мои пресеты</h3>
@@ -273,6 +281,16 @@
               <p class="subtle" id="adaptation-summary"></p>
               <button type="button" class="button secondary wide" data-action="reset-adjustment">Сбросить адаптацию</button>
             </div>
+            <form id="gemini-key-form" class="compact-form" data-food-scan autocomplete="off">
+              <label for="gemini-key">API-ключ Gemini (для фото-скана еды)</label>
+              <div class="gemini-key-field">
+                <input id="gemini-key" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="gemini-key-help">
+                <button type="button" id="gemini-key-toggle" class="button secondary" aria-controls="gemini-key">Показать</button>
+              </div>
+              <p id="gemini-key-help" class="subtle">Ключ хранится в этом браузере. Для оценки выбранное фото отправляется в Gemini.</p>
+              <button type="submit" class="button secondary wide">Сохранить ключ</button>
+              <p id="gemini-key-status" class="subtle" role="status"></p>
+            </form>
           </article>
           <article class="card roomy preferences" aria-labelledby="backup-title">
             <h2 id="backup-title">Данные</h2><p class="subtle">Записи хранятся на этом устройстве. JSON подходит для переноса истории.</p>
@@ -318,6 +336,54 @@
         <button type="button" class="button secondary" data-action="close-weigh">Отмена</button>
         <button type="submit" class="button primary">Сохранить</button>
       </div>
+    </form>
+  </dialog>
+  <dialog id="barcode-dialog" class="scan-dialog" aria-labelledby="barcode-title">
+    <div class="scan-heading"><h2 id="barcode-title">Штрих-код продукта</h2><button type="button" class="button quiet square" id="close-barcode" aria-label="Закрыть сканер"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button></div>
+    <div id="barcode-camera" class="scan-camera" hidden>
+      <video id="barcode-video" playsinline autoplay muted aria-label="Изображение с камеры"></video>
+      <span class="scan-reticle" aria-hidden="true"></span>
+    </div>
+    <p id="barcode-status" class="subtle" role="status"></p>
+    <div id="barcode-controls">
+      <button type="button" id="start-barcode-camera" class="button secondary wide"><svg class="icon" aria-hidden="true"><use href="#i-camera"></use></svg>Включить камеру</button>
+      <form id="barcode-lookup" class="compact-form" data-food-scan novalidate>
+        <label>Штрих-код<input name="code" inputmode="numeric" autocomplete="off" maxlength="24" placeholder="Цифры под штрих-кодом" required></label>
+        <p class="form-error" role="alert" hidden></p>
+        <button type="submit" class="button secondary wide">Найти продукт</button>
+      </form>
+    </div>
+    <form id="barcode-product" class="compact-form scan-result" data-food-scan novalidate hidden>
+      <h3>Продукт и порция</h3>
+      <label>Название<input name="name" maxlength="80" required></label>
+      <div class="field-grid">
+        <label>Калории на 100 г<input name="calories" inputmode="decimal" required></label>
+        <label>Белок на 100 г, г<input name="protein" inputmode="decimal" required></label>
+      </div>
+      <label>Масса порции, г<input name="grams" inputmode="decimal" value="100" required></label>
+      <p id="barcode-portion" class="subtle"></p>
+      <p class="form-error" role="alert" hidden></p>
+      <button type="submit" class="button primary wide" value="diary">Добавить в дневник</button>
+      <button type="submit" class="button secondary wide" value="preset">Сохранить в Мои пресеты</button>
+      <button type="submit" id="save-barcode-product" class="button quiet wide" value="link" hidden>Привязать к штрих-коду</button>
+    </form>
+    <button type="button" id="another-barcode" class="button quiet wide" hidden>Другой штрих-код</button>
+    <a class="scan-source" href="https://world.openfoodfacts.org/" target="_blank" rel="noopener noreferrer">Данные Open Food Facts</a>
+  </dialog>
+  <input type="file" id="food-photo-file" accept="image/*" hidden>
+  <dialog id="food-photo-dialog" class="scan-dialog" aria-labelledby="food-photo-title">
+    <div class="scan-heading"><h2 id="food-photo-title">Фото еды</h2><button type="button" class="button quiet square" id="close-food-photo" aria-label="Закрыть фото-скан"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button></div>
+    <p id="food-photo-status" class="subtle" role="status"></p>
+    <button type="button" id="food-photo-settings" class="button secondary wide" hidden>Открыть настройки ключа</button>
+    <button type="button" id="retry-food-photo" class="button secondary wide" hidden>Выбрать другое фото</button>
+    <form id="food-photo-result" class="compact-form scan-result" data-food-scan novalidate hidden>
+      <label>Название<input name="name" maxlength="80" required></label>
+      <div class="field-grid">
+        <label>Калории, ккал<input name="calories" inputmode="numeric" required></label>
+        <label>Белок, г<input name="protein" inputmode="decimal" required></label>
+      </div>
+      <p class="form-error" role="alert" hidden></p>
+      <button type="submit" class="button primary wide">Добавить в дневник</button>
     </form>
   </dialog>
   <template id="profile-fields">
