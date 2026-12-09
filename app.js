@@ -17,6 +17,8 @@ const MAX_EXERCISE_LENGTH = 80;
 const DEFAULT_STEP_GOAL = 8000;
 const MAX_STEPS = 999999;
 const MAX_NOTE_LENGTH = 1000;
+const MAX_SET_INPUT_LENGTH = 24;
+const REST_SOUND_WINDOW = 15000;
 
 function emptyState() {
   return { version: 1, profile: null, nutrition: [], sets: [], weights: [], active: null,
@@ -104,6 +106,17 @@ function validFoodName(name) {
   return typeof name === 'string' && name.trim().length > 0 && name.length <= 80;
 }
 
+function validSetDraft(value) {
+  return value && Number.isSafeInteger(value.index) && value.index >= 0
+    && ['weight', 'reps'].every(key => typeof value[key] === 'string' && value[key].length <= MAX_SET_INPUT_LENGTH)
+    && ['0', '1', '2', '3'].includes(value.rir);
+}
+
+function validTrainingDraft(draft) {
+  return draft && GROUP_NAMES.has(draft.group) && validMap(draft.inputs, (group, value) =>
+    GROUP_NAMES.has(group) && validSetDraft(value));
+}
+
 function validState(data) {
   if (!data || data.version !== 1 || (data.profile !== null && !validProfile(data.profile))) return false;
   const { nutrition, sets, weights, active, settings } = data;
@@ -121,7 +134,8 @@ function validState(data) {
       && (row.exercise == null || (typeof row.exercise === 'string' && row.exercise.length <= MAX_EXERCISE_LENGTH)))
     && validEntries(weights, row => numberIn(row.weight, 25, 400))
     && (active === null || (active && validId(active.id) && validTimestamp(active.startedAt)
-      && (active.timerEnd === null || validTimestamp(active.timerEnd))));
+      && (active.timerEnd === null || validTimestamp(active.timerEnd))
+      && (!Object.hasOwn(active, 'draft') || validTrainingDraft(active.draft))));
 }
 
 function stateWithDefaults(data) {
@@ -338,7 +352,7 @@ let lastUpdateCheck = 0;
 let wakeLock;
 let wakeRequest;
 let audioContext;
-let pendingBeep = false;
+let pendingBeep = 0;
 let importedState;
 let checkInOpen = false;
 let recordBadgeGroup = null;
@@ -653,6 +667,122 @@ function previousSetText(row) {
   return row ? pretty(row.weight) + ' × ' + row.reps : '—';
 }
 
+function previousSetButton(row, index) {
+  return row ? '<button class="button secondary previous-load" type="button" data-action="fill-set" data-value="'
+    + index + '" aria-label="Подставить ' + setLoad(row) + ' из прошлой тренировки">' + previousSetText(row) + '</button>' : '—';
+}
+
+function trainingGroup(data, preferred = data.active?.draft?.group) {
+  const groups = visibleGroups(data.profile);
+  if (groups.some(([group]) => group === preferred)) return preferred;
+  const latest = visibleSets(data).filter(row => row.session === data.active?.id).at(-1);
+  return latest?.group ?? groups[0][0];
+}
+
+function currentGroupSets(data, group) {
+  return data.sets.filter(row => row.group === group && row.session === data.active?.id).sort((a, b) => a.at - b.at);
+}
+
+function previousGroupSets(data, group) {
+  return lastSession(data.sets.filter(row => row.group === group && row.session !== data.active?.id))
+    .sort((a, b) => a.at - b.at);
+}
+
+function draftValues(form, index) {
+  const { weight, reps, rir } = form.elements;
+  return { index, weight: weight.value.slice(0, MAX_SET_INPUT_LENGTH), reps: reps.value.slice(0, MAX_SET_INPUT_LENGTH),
+    rir: rir.value };
+}
+
+function restoreTrainingDraft() {
+  if (!state.active || state.active.draft) return;
+  const legacy = drafts['set-form'];
+  const session = state.active.id;
+  const group = trainingGroup(state, legacy?.group);
+  const fallback = { index: currentGroupSets(state, group).length, weight: legacy?.weight, reps: legacy?.reps,
+    rir: legacy?.rir };
+  const inputs = legacy?.group === group && validSetDraft(fallback) ? { [group]: fallback } : {};
+  commit(latest => latest.active?.id === session && !latest.active.draft
+    ? { ...latest, active: { ...latest.active, draft: { group, inputs } } } : null);
+}
+
+function saveSetDraft(form) {
+  const { active } = state;
+  if (!active) return;
+  const group = form.elements.group.value;
+  const index = currentGroupSets(state, group).length;
+  const values = draftValues(form, index);
+  const before = active.draft?.inputs[group];
+  if (before && Object.keys(values).every(key => before[key] === values[key])) return;
+  if (!validSetDraft(values) || !GROUP_NAMES.has(group)) return;
+  commit(latest => {
+    if (latest.active?.id !== active.id || trainingGroup(latest) !== group ||
+        currentGroupSets(latest, group).length !== index) return null;
+    return { ...latest, active: { ...latest.active, draft: { group,
+      inputs: { ...latest.active.draft?.inputs, [group]: values } } } };
+  });
+}
+
+function selectTrainingGroup(group) {
+  if (!state.active || !visibleGroups(state.profile).some(([key]) => key === group)) return;
+  const session = state.active.id;
+  if (state.active.draft?.group === group || commit(latest => latest.active?.id === session
+      && visibleGroups(latest.profile).some(([key]) => key === group)
+      ? { ...latest, active: { ...latest.active, draft: { group, inputs: latest.active.draft?.inputs ?? {} } } } : null)) {
+    formError($('#set-form'));
+    renderTraining();
+  }
+}
+
+function updateSetFields(form, group, sets, previous) {
+  const { group: groupField, weight, reps, rir } = form.elements;
+  groupField.value = group;
+  const saved = state.active.draft?.inputs[group];
+  const reference = previous[sets.length] ?? sets.at(-1);
+  const values = saved?.index === sets.length ? saved : {
+    weight: reference?.weight ?? '', reps: reference?.reps ?? '', rir: sets.at(-1)?.rir ?? 2,
+  };
+  for (const field of [weight, reps, rir]) {
+    const value = String(values[field.name]);
+    if (field.value !== value) field.value = value;
+  }
+}
+
+function fillPreviousSet(index) {
+  if (!state.active) return;
+  const form = $('#set-form');
+  const row = previousGroupSets(state, form.elements.group.value)[index];
+  if (!row) return;
+  form.elements.weight.value = row.weight;
+  form.elements.reps.value = row.reps;
+  saveSetDraft(form);
+  formError(form);
+  renderWarmUp();
+}
+
+function warmUpSets(weight) {
+  return [[50, 8], [70, 4], [85, 2]].map(([percent, reps]) => ({
+    percent, reps, weight: Math.round(weight * percent / 250) * 2.5,
+  }));
+}
+
+function renderWarmUp() {
+  const result = $('#warm-up-result');
+  if (result.hidden) return;
+  const { weight, group } = $('#set-form').elements;
+  const previous = previousGroupSets(state, group.value);
+  const working = weight.value.trim() ? numeric(weight.value) : previous.length ? metrics(previous).peak : NaN;
+  result.innerHTML = numberIn(working, 0, 1000) ? '<ul>' + warmUpSets(working).map(row =>
+    '<li><span>' + row.percent + '%</span><strong>' + setLoad(row) + '</strong></li>').join('') + '</ul>'
+    : 'Укажите рабочий вес';
+}
+
+function showWarmUp(open) {
+  $('#warm-up-result').hidden = !open;
+  $('[data-action="warm-up"]').setAttribute('aria-expanded', String(open));
+  renderWarmUp();
+}
+
 function renderTraining() {
   const active = state.active;
   $('#training-empty').hidden = !!active;
@@ -662,13 +792,10 @@ function renderTraining() {
   if (!active) return;
 
   const groups = visibleGroups(state.profile);
-  const field = $('#set-form').elements.group;
-  if (!groups.some(([group]) => group === field.value)) field.value = groups[0][0];
-  const group = field.value;
+  const group = trainingGroup(state);
   const rows = visibleSets(state);
   renderGroupChips(groups, group, aggregateWeek(rows, day));
-  const history = rows.filter(row => row.group === group && row.session !== active.id);
-  const previous = lastSession(history).sort((a, b) => a.at - b.at);
+  const previous = previousGroupSets(state, group);
   const suggested = progression(previous);
   $('#training-advice').innerHTML = suggested
     ? '<h2>Цель прогрессии</h2><strong>' + setLoad(suggested) + '</strong><p>Прошлый тоннаж '
@@ -681,15 +808,17 @@ function renderTraining() {
   const savedNote = state.notes[group] ?? '';
   if (note.value !== savedNote) note.value = savedNote;
 
-  const sets = rows.filter(row => row.session === active.id && row.group === group).sort((a, b) => a.at - b.at);
+  const sets = currentGroupSets(state, group);
+  updateSetFields($('#set-form'), group, sets, previous);
   $('#saved-sets').innerHTML = sets.map((row, index) =>
     '<tr class="set-done' + (row.id === highlightedSet ? ' is-new' : '') + '"><th scope="row">' + (index + 1)
-    + '</th><td>' + previousSetText(previous[index]) + '</td><td>' + pretty(row.weight) + '</td><td>' + row.reps
+    + '</th><td>' + previousSetButton(previous[index], index) + '</td><td>' + pretty(row.weight) + '</td><td>' + row.reps
     + '</td><td>' + (row.rir === 3 ? '3+' : row.rir) + '</td><td><button type="button" class="button quiet square" data-action="delete-set" data-id="'
     + row.id + '" aria-label="Удалить подход ' + (index + 1) + '">' + icon('trash') + '</button></td></tr>').join('');
   highlightedSet = null;
   $('#next-set').textContent = sets.length + 1;
-  $('#previous-set').textContent = previousSetText(previous[sets.length]);
+  $('#previous-set').innerHTML = previousSetButton(previous[sets.length], sets.length);
+  renderWarmUp();
 }
 
 function renderTimer(seconds = timeLeft(state.active?.timerEnd ?? null)) {
@@ -991,6 +1120,7 @@ function renderProfile() {
     + pretty(goal.protein) + ' г</strong></div>' : '';
   for (const radio of document.querySelectorAll('[name="theme"]')) radio.checked = radio.value === state.settings.theme;
   $('#sound').checked = state.settings.sound;
+  renderNotificationSetting();
   fillForm($('#step-goal-form'), { goal: state.settings.stepGoal, ...drafts['step-goal-form'] });
   const adjustment = state.profile?.calorieAdjustment ?? 0;
   $('#adaptation-controls').hidden = !adjustment;
@@ -1143,9 +1273,25 @@ function saveWeighIn(form) {
   if (!commit(latest => ({ ...latest, weights: [...latest.weights, { ...entry(Date.now()), weight }] }))) return;
   form.reset();
   clearDraft(form);
+  if (form.id === 'quick-weigh-form') $('#quick-weigh').close();
   syncDay();
-  renderProgress();
+  render();
   toast('Вес записан');
+}
+
+function openQuickWeigh() {
+  const dialog = $('#quick-weigh');
+  if (typeof dialog.showModal !== 'function') {
+    show('progress');
+    $('#weigh-in-form').elements.weight.focus();
+    return;
+  }
+  const form = $('#quick-weigh-form');
+  const latest = state.weights.reduce((recent, row) => !recent || row.at >= recent.at ? row : recent, null);
+  form.elements.weight.value = latest?.weight ?? state.profile?.weight ?? '';
+  formError(form);
+  if (!dialog.open) dialog.showModal();
+  form.elements.weight.select();
 }
 
 function applyCheckIn() {
@@ -1163,7 +1309,8 @@ function applyCheckIn() {
 
 function startTraining() {
   if (!state.active && !commit(latest => latest.active ? latest : ({
-    ...latest, active: { id: id(), startedAt: Date.now(), timerEnd: null },
+    ...latest, active: { id: id(), startedAt: Date.now(), timerEnd: null,
+      draft: { group: trainingGroup(latest), inputs: {} } },
   }))) return;
   show('training', true);
   updateWakeLock();
@@ -1172,7 +1319,8 @@ function startTraining() {
 function finishTraining() {
   const session = state.active?.id;
   if (!session || !commit(latest => latest.active?.id === session ? { ...latest, active: null } : null)) return;
-  pendingBeep = false;
+  pendingBeep = 0;
+  showWarmUp(false);
   recordBadgeGroup = null;
   updateWakeLock();
   show('today', true);
@@ -1197,12 +1345,14 @@ function saveSet(form) {
   if (!commit(latest => {
     if (latest.active?.id !== session || !visibleGroups(latest.profile).some(([group]) => group === fields.group)) return null;
     newRecord = beatsGroupRecord(latest, row);
-    return { ...latest, sets: [...latest.sets, row], active: { ...latest.active, timerEnd: now + restSeconds(reps) * 1000 } };
+    const inputs = { ...latest.active.draft?.inputs };
+    delete inputs[row.group];
+    return { ...latest, sets: [...latest.sets, row], active: { ...latest.active,
+      timerEnd: now + restSeconds(reps) * 1000, draft: { group: row.group, inputs } } };
   })) return;
   if (newRecord) recordBadgeGroup = fields.group;
-  pendingBeep = false;
+  pendingBeep = 0;
   highlightedSet = row.id;
-  saveDraft(form);
   formError(form);
   syncDay();
   renderTraining();
@@ -1219,14 +1369,15 @@ function setTimer(seconds) {
   const end = seconds === null ? null : Date.now() + seconds * 1000;
   if (session && commit(latest => latest.active?.id === session
     ? { ...latest, active: { ...latest.active, timerEnd: end } } : null)) {
-    pendingBeep = false;
+    pendingBeep = 0;
     renderTimer();
   }
 }
 
 function tryBeep() {
+  if (pendingBeep && Date.now() > pendingBeep) pendingBeep = 0;
   if (!pendingBeep || !state.settings.sound || audioContext?.state !== 'running' || document.hidden) return;
-  pendingBeep = false;
+  pendingBeep = 0;
   const start = audioContext.currentTime;
   const tone = audioContext.createOscillator();
   const volume = audioContext.createGain();
@@ -1259,6 +1410,49 @@ function syncDay() {
   render();
 }
 
+function notificationsAvailable() {
+  if (!('Notification' in window) || !('ServiceWorkerRegistration' in window) ||
+      typeof ServiceWorkerRegistration.prototype.showNotification !== 'function' ||
+      typeof Notification.requestPermission !== 'function' || !('serviceWorker' in navigator)) return false;
+  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  return !ios || navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+}
+
+function renderNotificationSetting(message = '') {
+  const supported = notificationsAvailable();
+  const permission = supported ? Notification.permission : 'unsupported';
+  const button = $('[data-action="timer-notifications"]');
+  button.disabled = !supported || permission === 'denied' || permission === 'granted';
+  const labels = {
+    unsupported: 'Доступно после добавления на экран Домой',
+    default: 'Разрешите уведомления в этом приложении.',
+    denied: 'Уведомления отключены в настройках устройства.',
+    granted: 'Уведомления включены.',
+  };
+  $('#notification-status').textContent = message || labels[permission] || labels.default;
+}
+
+async function requestTimerNotifications() {
+  if (!notificationsAvailable()) return renderNotificationSetting();
+  try {
+    await Notification.requestPermission();
+    renderNotificationSetting();
+  } catch {
+    renderNotificationSetting('Разрешение недоступно в текущем режиме.');
+  }
+}
+
+async function notifyRestFinished(session) {
+  if (!notificationsAvailable() || Notification.permission !== 'granted') return;
+  try {
+    const worker = registration || await navigator.serviceWorker.getRegistration();
+    await worker?.showNotification('Отдых завершён — пора делать подход!', {
+      icon: './icon-192.png', tag: 'plus-fit-rest-' + session,
+    });
+  } catch {}
+}
+
 function tick() {
   syncDay();
   const active = state.active;
@@ -1270,8 +1464,9 @@ function tick() {
   if (commit(latest => latest.active?.id === active.id && latest.active.timerEnd === end
     ? { ...latest, active: { ...latest.active, timerEnd: null } } : null)) {
     renderTimer();
-    pendingBeep = state.settings.sound;
+    pendingBeep = state.settings.sound && Date.now() <= end + REST_SOUND_WINDOW ? end + REST_SOUND_WINDOW : 0;
     unlockAudio();
+    void notifyRestFinished(active.id);
     toast('Отдых завершён');
   }
 }
@@ -1323,14 +1518,16 @@ function applyImport(candidate) {
   if (!commit(() => candidate, true)) return;
   drafts = {};
   persistDrafts();
-  pendingBeep = false;
+  pendingBeep = 0;
   recordBadgeGroup = null;
   checkInOpen = false;
   calendarOffset = 0;
   for (const form of document.querySelectorAll('main form')) form.reset();
+  showWarmUp(false);
   refreshProfileForm();
   setTheme();
-  show('today', true);
+  restoreTrainingDraft();
+  show(state.active ? 'training' : 'today', true);
   tick();
   updateWakeLock();
   toast('Данные восстановлены');
@@ -1405,13 +1602,8 @@ function onClick(event) {
   switch (action) {
     case 'start': startTraining(); break;
     case 'finish': finishTraining(); break;
-    case 'go-weigh': {
-      show('progress');
-      const field = $('#weigh-in-form').elements.weight;
-      field.scrollIntoView({ block: 'center' });
-      field.focus({ preventScroll: true });
-      break;
-    }
+    case 'go-weigh': openQuickWeigh(); break;
+    case 'close-weigh': $('#quick-weigh').close(); break;
     case 'go-food':
     case 'go-steps': {
       const heading = $(action === 'go-food' ? '#nutrition-title' : '#steps-title');
@@ -1419,14 +1611,10 @@ function onClick(event) {
       heading.focus({ preventScroll: true });
       break;
     }
-    case 'training-group': {
-      const form = $('#set-form');
-      form.elements.group.value = value;
-      formError(form);
-      saveDraft(form);
-      renderTraining();
-      break;
-    }
+    case 'training-group': selectTrainingGroup(value); break;
+    case 'fill-set': fillPreviousSet(Number(value)); break;
+    case 'warm-up': showWarmUp($('#warm-up-result').hidden); break;
+    case 'timer-notifications': void requestTimerNotifications(); break;
     case 'chart-metric':
     case 'chart-period':
       drafts[action === 'chart-metric' ? 'chartMetric' : 'chartPeriod'] = value;
@@ -1479,7 +1667,8 @@ function onClick(event) {
       const field = $('#set-weight');
       const weight = numeric(field.value);
       field.value = Math.max(0, Math.min(1000, Math.round(((Number.isFinite(weight) ? weight : 0) + Number(value)) * 100) / 100));
-      saveDraft(field.form);
+      saveSetDraft(field.form);
+      renderWarmUp();
       break;
     }
     case 'timer': setTimer(Number(value)); break;
@@ -1505,6 +1694,8 @@ function onChange(event) {
     renderAnalytics();
   } else if (field.id === 'history-date') {
     renderHistorySets(visibleSets(state).filter(row => row.day === field.value).sort((a, b) => b.at - a.at));
+  } else if (field.form?.id === 'set-form') {
+    saveSetDraft(field.form);
   } else if (field.form?.id === 'profile-data' && (field.name === 'focus' || field.dataset.priority)) {
     updatePriorityOptions(field.form);
     saveDraft(field.form);
@@ -1512,7 +1703,7 @@ function onChange(event) {
     const settings = field.name === 'theme' ? { theme: field.value } : { sound: field.checked };
     if (commit(latest => ({ ...latest, settings: { ...latest.settings, ...settings } }))) {
       setTheme();
-      if (!state.settings.sound) pendingBeep = false;
+      if (!state.settings.sound) pendingBeep = 0;
       else if (field.id === 'sound') unlockAudio(true);
     }
     renderProfile();
@@ -1531,7 +1722,7 @@ function onSubmit(event) {
   else if (form.id === 'preset-form') savePreset(form);
   else if (form.id === 'steps-form') submitSteps(form);
   else if (form.id === 'step-goal-form') saveStepGoal(form);
-  else if (form.id === 'weigh-in-form') saveWeighIn(form);
+  else if (form.id === 'weigh-in-form' || form.id === 'quick-weigh-form') saveWeighIn(form);
 }
 
 function becameVisible() {
@@ -1548,13 +1739,13 @@ function becameVisible() {
 
 loadState();
 loadDrafts();
+restoreTrainingDraft();
 refreshProfileForm();
 setTheme();
 fillForm($('#nutrition-form'), drafts['nutrition-form'] || {});
 for (const formId of ['preset-form', 'steps-form', 'weigh-in-form']) fillForm($('#' + formId), drafts[formId] || {});
-fillForm($('#set-form'), drafts['set-form'] || {});
 installAppleIcon();
-show(tab);
+show(state.active ? 'training' : tab);
 tick();
 updateWakeLock();
 registerWorker();
@@ -1563,7 +1754,10 @@ document.addEventListener('click', onClick);
 document.addEventListener('change', onChange);
 document.addEventListener('submit', onSubmit);
 document.addEventListener('input', ({ target }) => {
-  if (target.form?.id) saveDraft(target.form);
+  if (target.form?.id === 'set-form') {
+    saveSetDraft(target.form);
+    if (target.name === 'weight') renderWarmUp();
+  } else if (target.form?.id && target.form.id !== 'quick-weigh-form') saveDraft(target.form);
   if (target.id === 'group-note' && state.active) {
     const group = $('#set-form').elements.group.value;
     const note = target.value.slice(0, MAX_NOTE_LENGTH);

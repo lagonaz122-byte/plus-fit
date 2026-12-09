@@ -354,6 +354,8 @@ dialog::backdrop { background: rgb(20 23 34 / .55); }
 .set-table abbr { text-decoration: none; }
 .set-table tbody td, .set-table tbody th { border-top: 1px solid var(--line); font-size: .79rem; }
 .set-table td:nth-child(2) { color: var(--muted); font-size: .72rem; }
+.set-table .previous-load { min-height: 44px; width: 100%; padding: 2px; font-size: .72rem; }
+.set-table .set-done .previous-load { color: var(--blue); }
 .set-table input:not([type]), .set-table select { min-height: 44px; margin: 0; padding: 2px 1px; border-radius: 8px; font-size: 16px; text-align: center; }
 .set-table input::placeholder { font-size: 16px; }
 .set-table select { appearance: none; text-align-last: center; }
@@ -365,6 +367,14 @@ dialog::backdrop { background: rgb(20 23 34 / .55); }
 .set-table .save-set { color: var(--primary-text); border-radius: 10px; }
 .weight-actions { display: flex; justify-content: flex-end; gap: 5px; margin-top: 7px; }
 .weight-actions .button { font-size: .79rem; }
+.weight-actions .warm-up-button { margin-inline-end: auto; }
+.warm-up-result { margin-top: 6px; padding: 9px 10px; background: var(--blue-soft); color: var(--text); border-radius: 10px; font-size: .8rem; }
+.warm-up-result ul { display: grid; gap: 5px; list-style: none; padding: 0; margin: 0; font-variant-numeric: tabular-nums; }
+.warm-up-result li { display: flex; justify-content: space-between; gap: 6px; }
+.warm-up-result li span { color: var(--muted); }
+.notification-setting { display: grid; gap: 5px; }
+#quick-weigh { max-width: 325px; }
+#quick-weigh .form-error { margin: 0; }
 .manual-rest { display: flex; align-items: center; justify-content: end; gap: 6px; color: var(--muted); font-size: .82rem; }
 .manual-rest span { margin-right: auto; }
 .manual-rest .button { font-variant-numeric: tabular-nums; }

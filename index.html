@@ -145,17 +145,19 @@
                 <tbody id="saved-sets"></tbody>
                 <tbody><tr class="set-entry-row">
                   <th scope="row" id="next-set">1</th><td id="previous-set">—</td>
-                  <td><input id="set-weight" name="weight" inputmode="decimal" aria-label="Вес в килограммах" placeholder="0" required></td>
-                  <td><input name="reps" inputmode="numeric" aria-label="Повторения" placeholder="10" required></td>
+                  <td><input id="set-weight" name="weight" inputmode="decimal" aria-label="Вес в килограммах" placeholder="0" maxlength="24" required></td>
+                  <td><input name="reps" inputmode="numeric" aria-label="Повторения" placeholder="10" maxlength="24" required></td>
                   <td><select name="rir" aria-label="Запас повторений (RIR)"><option value="0">0</option><option value="1">1</option><option value="2" selected>2</option><option value="3">3+</option></select></td>
                   <td><button class="button primary square save-set" type="submit" aria-label="Записать подход"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg></button></td>
                 </tr></tbody>
               </table>
               <div class="form-error" id="set-error" role="alert" hidden></div>
               <div class="weight-actions">
+                <button class="button secondary warm-up-button" type="button" data-action="warm-up" aria-expanded="false" aria-controls="warm-up-result">Разминка</button>
                 <button class="button secondary" type="button" data-action="weight" data-value="-2.5" aria-label="Уменьшить вес на 2,5 кг">−2,5 кг</button>
                 <button class="button secondary" type="button" data-action="weight" data-value="2.5" aria-label="Увеличить вес на 2,5 кг">+2,5 кг</button>
               </div>
+              <div id="warm-up-result" class="warm-up-result" role="status" hidden></div>
             </form>
             <p id="record-badge" class="badge record-badge" role="status" hidden>🏆 Новый рекорд (PR)!</p>
           </article>
@@ -258,6 +260,10 @@
               <label><input type="radio" name="theme" value="dark"><span>Тёмная</span></label>
             </div></fieldset>
             <label class="toggle"><span>Звук таймера</span><input id="sound" type="checkbox" role="switch"><span class="switch" aria-hidden="true"></span></label>
+            <div class="notification-setting">
+              <button type="button" class="button secondary wide" data-action="timer-notifications" aria-describedby="notification-status">Уведомления таймера</button>
+              <p id="notification-status" class="subtle" role="status"></p>
+            </div>
             <form id="step-goal-form" class="compact-form" novalidate>
               <label>Дневная цель по шагам<input name="goal" inputmode="numeric" required></label>
               <p class="form-error" role="alert" hidden></p>
@@ -301,6 +307,17 @@
       <h2 id="import-title">Восстановить данные?</h2>
       <p>Записи и настройки из файла заменят данные на этом устройстве.</p>
       <div class="dialog-actions"><button value="cancel" class="button secondary" autofocus>Отмена</button><button value="replace" class="button primary">Заменить</button></div>
+    </form>
+  </dialog>
+  <dialog id="quick-weigh" aria-labelledby="quick-weigh-title">
+    <h2 id="quick-weigh-title">Утреннее взвешивание</h2>
+    <form id="quick-weigh-form" class="compact-form" novalidate>
+      <label>Вес, кг<input name="weight" inputmode="decimal" autofocus required></label>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="button secondary" data-action="close-weigh">Отмена</button>
+        <button type="submit" class="button primary">Сохранить</button>
+      </div>
     </form>
   </dialog>
   <template id="profile-fields">

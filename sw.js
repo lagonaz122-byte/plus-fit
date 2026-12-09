@@ -1,7 +1,7 @@
 'use strict';
 
 const CACHE_PREFIX = 'plus-fit-shell-';
-const CACHE_NAME = CACHE_PREFIX + 'v4';
+const CACHE_NAME = CACHE_PREFIX + 'v5';
 const SCOPE = new URL(self.registration.scope);
 const files = ['./index.html', './style.css', './app.js', './manifest.json',
   './icon-180.png', './icon-192.png', './icon-512.png'];
@@ -53,4 +53,14 @@ self.addEventListener('fetch', event => {
   } else if (shell.has(url.pathname)) {
     event.respondWith(networkFirst(request, new URL(url.pathname, url.origin).href));
   }
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const app = windows.find(client => client.url.startsWith(SCOPE.href));
+    if (app) await app.focus();
+    else await self.clients.openWindow(SCOPE.href);
+  })());
 });
