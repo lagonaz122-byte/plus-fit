@@ -7,7 +7,17 @@ const GROUPS = [
 ];
 const GROUP_NAMES = new Map(GROUPS);
 const ACTIVITY = { low: 1.2, light: 1.375, medium: 1.55, high: 1.725, veryHigh: 1.9 };
-const GOAL = { lose: .85, maintain: 1, gain: 1.1 };
+const GOALS = {
+  cut_mild: { calories: -350, protein: 2, weekly: -.4, label: 'Комфортная сушка' },
+  cut_aggressive: { calories: -550, protein: 2.2, weekly: -.7, label: 'Активная сушка' },
+  maintain: { calories: 0, protein: 1.9, weekly: 0, label: 'Поддержание / Рекомпозиция' },
+  bulk_lean: { calories: 250, protein: 1.8, weekly: .25, label: 'Чистый набор массы' },
+};
+const LEGACY_GOALS = { cut: 'cut_mild', lose: 'cut_mild', bulk: 'bulk_lean', gain: 'bulk_lean' };
+const FOCUS_MODES = ['whole', 'upper_min_legs', 'upper'];
+const MAX_PRIORITIES = 3;
+const CALORIE_FLOORS = { male: 1500, female: 1200 };
+const REP_RANGES = { '5-8': [5, 8], '6-10': [6, 10], '8-12': [8, 12], '12-20': [12, 20] };
 const THEMES = ['auto', 'light', 'dark'];
 const TABS = ['today', 'training', 'progress', 'profile'];
 const STORAGE_KEY = 'plus-fit:v1';
@@ -21,15 +31,18 @@ const MAX_NOTE_LENGTH = 1000;
 const MAX_SET_INPUT_LENGTH = 24;
 const REST_SOUND_WINDOW = 15000;
 const WEEKLY_VOLUME = {
-  cut: { priority: { low: 12, high: 15, target: 14 }, base: { low: 6, high: 10, target: 8 } },
-  regular: { priority: { low: 16, high: 20, target: 18 }, base: { low: 10, high: 14, target: 12 } },
+  base: { low: 10, high: 14, target: 12 },
+  chest: { low: 8, high: 10, target: 9 },
+  back: { low: 12, high: 14, target: 14 },
+  core: { low: 6, high: 10, target: 8 },
+  forearms: { low: 6, high: 10, target: 8 },
+  legs: { low: 12, high: 16, target: 14 },
 };
-const TRAINING_GOAL_LABEL = { lose: 'Сушка', maintain: 'Поддержание', gain: 'Набор' };
 
 function emptyState() {
   return { version: 1, profile: null, nutrition: [], sets: [], weights: [], active: null,
     settings: { theme: 'dark', sound: true, stepGoal: DEFAULT_STEP_GOAL },
-    lastCheckIn: null, notes: {}, exerciseNames: {}, presets: [], steps: {}, barcodeProducts: {} };
+    lastCheckIn: null, notes: {}, exerciseNames: {}, repRanges: {}, presets: [], steps: {}, barcodeProducts: {} };
 }
 
 function localDay(value = Date.now()) {
@@ -76,14 +89,19 @@ function validId(value) {
   return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(value);
 }
 
+function normalizeGoal(goal) {
+  return Object.hasOwn(LEGACY_GOALS, goal) ? LEGACY_GOALS[goal] : goal;
+}
+
 function validProfile(profile) {
   return profile && ['female', 'male'].includes(profile.sex) && numberIn(profile.age, 18, 120, true)
     && numberIn(profile.height, 80, 250) && numberIn(profile.weight, 25, 400)
-    && Object.hasOwn(ACTIVITY, profile.activity) && Object.hasOwn(GOAL, profile.goal)
-    && ['upper', 'whole'].includes(profile.focus) && basalMetabolism(profile) > 0
+    && Object.hasOwn(ACTIVITY, profile.activity)
+    && typeof profile.goal === 'string' && Object.hasOwn(GOALS, normalizeGoal(profile.goal))
+    && FOCUS_MODES.includes(profile.focus) && basalMetabolism(profile) > 0
     && (!Object.hasOwn(profile, 'calorieAdjustment') || Number.isFinite(profile.calorieAdjustment))
     && (!Object.hasOwn(profile, 'priorities') || (Array.isArray(profile.priorities)
-      && profile.priorities.length <= 2 && new Set(profile.priorities).size === profile.priorities.length
+      && profile.priorities.length <= MAX_PRIORITIES && new Set(profile.priorities).size === profile.priorities.length
       && profile.priorities.every(group => GROUP_NAMES.has(group))));
 }
 
@@ -124,7 +142,8 @@ function validBarcodeProduct(product) {
 function validSetDraft(value) {
   return value && Number.isSafeInteger(value.index) && value.index >= 0
     && ['weight', 'reps'].every(key => typeof value[key] === 'string' && value[key].length <= MAX_SET_INPUT_LENGTH)
-    && ['0', '1', '2', '3'].includes(value.rir);
+    && ['0', '1', '2', '3'].includes(value.rir)
+    && (!Object.hasOwn(value, 'warmup') || typeof value.warmup === 'boolean');
 }
 
 function validExerciseName(name) {
@@ -164,6 +183,8 @@ function validState(data) {
       validExerciseSlot(key) && typeof value === 'string' && value.length <= MAX_NOTE_LENGTH))
     && (!Object.hasOwn(data, 'exerciseNames') || validMap(data.exerciseNames, (group, names) =>
       GROUP_NAMES.has(group) && Array.isArray(names) && names.every(validExerciseName)))
+    && (!Object.hasOwn(data, 'repRanges') || validMap(data.repRanges, (slot, range) =>
+      validExerciseSlot(slot) && typeof range === 'string' && Object.hasOwn(REP_RANGES, range)))
     && (!Object.hasOwn(data, 'steps') || validMap(data.steps, (key, value) =>
       validDay(key) && numberIn(value, 0, MAX_STEPS, true)))
     && (!Object.hasOwn(data, 'presets') || validEntries(data.presets, row => validFood(row) && validFoodName(row.name)))
@@ -172,6 +193,7 @@ function validState(data) {
     && validEntries(nutrition, row => validFood(row) && (!Object.hasOwn(row, 'name') || validFoodName(row.name)))
     && validEntries(sets, row => validId(row.session) && GROUP_NAMES.has(row.group)
       && numberIn(row.weight, 0, 1000) && numberIn(row.reps, 1, 200, true) && numberIn(row.rir, 0, 3, true)
+      && (!Object.hasOwn(row, 'warmup') || typeof row.warmup === 'boolean')
       && (row.exercise == null || (typeof row.exercise === 'string' && row.exercise.length <= MAX_EXERCISE_LENGTH)))
     && validEntries(weights, row => numberIn(row.weight, 25, 400))
     && (active === null || (active && validId(active.id) && validTimestamp(active.startedAt)
@@ -182,7 +204,8 @@ function validState(data) {
 function stateWithDefaults(data) {
   if (!validState(data)) throw new Error('Invalid Plus Fit data');
   return { ...emptyState(), ...data, settings: { stepGoal: DEFAULT_STEP_GOAL, ...data.settings },
-    profile: data.profile ? { calorieAdjustment: 0, priorities: [], ...data.profile } : null };
+    profile: data.profile ? { calorieAdjustment: 0, priorities: [], ...data.profile,
+      goal: normalizeGoal(data.profile.goal) } : null };
 }
 
 function basalMetabolism(profile) {
@@ -190,14 +213,20 @@ function basalMetabolism(profile) {
   return 10 * profile.weight + 6.25 * profile.height - 5 * profile.age + offset;
 }
 
-function proteinRate(goal) {
-  return goal === 'lose' ? 2.1 : 1.8;
+function goalPlan(goal) {
+  const key = normalizeGoal(goal);
+  return Object.hasOwn(GOALS, key) ? GOALS[key] : GOALS.maintain;
+}
+
+function unboundedCalories(profile) {
+  const plan = goalPlan(profile.goal);
+  const tdee = basalMetabolism(profile) * ACTIVITY[profile.activity];
+  return Math.round(tdee + plan.calories + (profile.calorieAdjustment ?? 0));
 }
 
 function targets(profile) {
-  const baseline = Math.round(basalMetabolism(profile) * ACTIVITY[profile.activity] * GOAL[profile.goal]);
-  return { calories: Math.max(1, baseline + (profile.calorieAdjustment ?? 0)),
-    protein: Math.round(profile.weight * proteinRate(profile.goal)) };
+  return { calories: Math.max(CALORIE_FLOORS[profile.sex], unboundedCalories(profile)),
+    protein: Math.round(profile.weight * goalPlan(profile.goal).protein) };
 }
 
 function visibleGroups(profile) {
@@ -208,13 +237,20 @@ function visibleSets(data) {
   return data.profile?.focus === 'upper' ? data.sets.filter(row => row.group !== 'legs') : data.sets;
 }
 
-function volumeRanges(goal) {
-  return goal === 'lose' ? WEEKLY_VOLUME.cut : WEEKLY_VOLUME.regular;
+function priorityVolume(goal) {
+  return goal === 'cut_aggressive' ? { low: 12, high: 13, target: 12 } : { low: 14, high: 16, target: 15 };
 }
 
 function volumeGoal(profile, group) {
-  const priority = profile?.priorities?.includes(group) ?? false;
-  return { ...volumeRanges(profile?.goal)[priority ? 'priority' : 'base'], priority };
+  const goal = profile?.goal ?? 'maintain';
+  const minimalLegs = group === 'legs' && profile?.focus === 'upper_min_legs';
+  const priority = !minimalLegs && (profile?.priorities?.includes(group) ?? false);
+  if (priority) return { ...priorityVolume(goal), priority };
+
+  const scheme = minimalLegs ? { low: 4, high: 6, target: 5 } : WEEKLY_VOLUME[group] ?? WEEKLY_VOLUME.base;
+  const target = group === 'chest' && goal === 'bulk_lean' ? 10 : scheme.target;
+  if (goal !== 'cut_aggressive' || group === 'chest') return { ...scheme, target, priority };
+  return { low: Math.round(scheme.low * .8), high: Math.round(scheme.high * .8), target: Math.round(target * .8), priority };
 }
 
 function rangeText({ low, high }) {
@@ -226,7 +262,7 @@ function aggregateWeek(rows, day) {
   const end = shiftDay(start, 6);
   const counts = new Map();
   for (const row of rows) {
-    if (row.day >= start && row.day <= end) {
+    if (!row.warmup && row.day >= start && row.day <= end) {
       counts.set(row.group, (counts.get(row.group) ?? 0) + 1);
     }
   }
@@ -243,9 +279,9 @@ function countStreak(days, day) {
   return length;
 }
 
-function restSeconds(reps) {
-  if (reps <= 6) return 180;
-  if (reps <= 12) return 120;
+function restSeconds(group) {
+  if (['chest', 'back', 'legs'].includes(group)) return 150;
+  if (['biceps', 'triceps'].includes(group)) return 105;
   return 75;
 }
 
@@ -271,7 +307,7 @@ function metrics(rows) {
 function completedExerciseSessions(data, slot) {
   const sessions = new Map();
   for (const row of data.sets) {
-    if (exerciseSlot(row.group, row.exercise) !== slot || row.session === data.active?.id) continue;
+    if (row.warmup || exerciseSlot(row.group, row.exercise) !== slot || row.session === data.active?.id) continue;
     if (!sessions.has(row.session)) sessions.set(row.session, []);
     sessions.get(row.session).push(row);
   }
@@ -295,7 +331,7 @@ function beatsExerciseRecord(data, nextSet) {
   const slot = exerciseSlot(nextSet.group, nextSet.exercise);
   const history = completedExerciseSessions(data, slot);
   if (!history.length) return false;
-  const current = metrics(currentExerciseSets(data, slot));
+  const current = metrics(currentExerciseSets(data, slot).filter(row => !row.warmup));
   const past = history.reduce((record, item) => ({ peak: Math.max(record.peak, item.peak),
     tonnage: Math.max(record.tonnage, item.tonnage) }), current);
   return nextSet.weight > past.peak || current.tonnage + nextSet.weight * nextSet.reps > past.tonnage + 1e-7;
@@ -322,7 +358,7 @@ function comparisonWindow(weights, rows, end, days) {
   if (weighIns.some(values => values.length < 2)) return null;
   for (const row of rows) {
     const index = period(row.day);
-    if (index >= 0) training[index] += row.weight * row.reps;
+    if (index >= 0 && !row.warmup) training[index] += row.weight * row.reps;
   }
   const [before, after] = weighIns.map(values => values.reduce((sum, weight) => sum + weight, 0) / values.length);
   return { before, after, tonnage: training };
@@ -332,13 +368,19 @@ function weeklyCheckIn(data, date) {
   if (!data.profile) return { status: 'profile' };
   const comparison = comparisonWindow(data.weights, [], date, 7);
   if (!comparison) return { status: 'insufficient' };
-  const change = (comparison.after - comparison.before) / comparison.before * 100;
+  const { profile } = data;
+  const actualWeeklyChange = comparison.after - comparison.before;
+  const targetWeeklyChange = goalPlan(profile.goal).weekly;
+  const difference = actualWeeklyChange - targetWeeklyChange;
   const nextDate = data.lastCheckIn ? shiftDay(data.lastCheckIn, 7) : null;
   const locked = nextDate !== null && date < nextDate;
-  const delta = data.profile.goal === 'lose' && change > -.25 + 1e-9 ? -150
-    : data.profile.goal === 'gain' && change < .15 - 1e-9 ? 150 : 0;
-  const canApply = targets(data.profile).calories + delta > 0;
-  return { status: 'ready', ...comparison, change, nextDate, locked, delta, canApply };
+  const suggested = Math.abs(difference) > .2 + 1e-9 ? -150 * Math.sign(difference) : 0;
+  const currentCalories = targets(profile).calories;
+  const nextCalories = Math.max(CALORIE_FLOORS[profile.sex], currentCalories + suggested);
+  const delta = nextCalories - currentCalories;
+  const adjustment = (profile.calorieAdjustment ?? 0) + nextCalories - unboundedCalories(profile);
+  return { status: 'ready', ...comparison, actualWeeklyChange, targetWeeklyChange,
+    nextDate, locked, suggested, delta, nextCalories, adjustment };
 }
 
 function compositionTrend(data, date) {
@@ -356,26 +398,21 @@ function compositionTrend(data, date) {
   }
   return null;
 }
-function progression(rows) {
-  if (!rows.length) return null;
-  const { peak, tonnage } = metrics(rows);
-  const peakSets = rows.filter(row => row.weight === peak);
-  if (peak + 2.5 <= 1000 && peakSets.every(row => row.reps >= 12 && row.rir >= 2)) {
-    const weight = peak + 2.5;
-    const goalVolume = rows.reduce((volume, row) => volume + (row.weight === peak ? weight * 7 : row.weight * row.reps), 0);
-    return { peak, tonnage, weight, reps: 7, goalVolume, delta: goalVolume - tonnage, action: 'raise' };
-  }
-  const comparable = peakSets.filter(row => row.reps < 12 && row.rir >= 2)
-    .sort((a, b) => b.reps - a.reps)[0];
-  const strongest = peakSets.reduce((best, row) => row.reps > best.reps ? row : best);
-  const reps = comparable ? comparable.reps + 1 : strongest.reps;
-  const delta = comparable ? peak : 0;
-  return { peak, tonnage, weight: peak, reps, goalVolume: tonnage + delta, delta,
-    action: comparable ? 'reps' : 'hold' };
+function defaultRepRange(group) {
+  if (['chest', 'back', 'legs'].includes(group)) return '6-10';
+  if (['shoulders', 'core'].includes(group)) return '12-20';
+  return '8-12';
+}
+
+function progression(rows, [min, max]) {
+  const previous = rows.map(row => row.reps);
+  const rangeComplete = previous.every(reps => reps >= max);
+  return { previous, rangeComplete, next: previous.map(reps =>
+    rangeComplete ? min : reps < max ? reps + 1 : reps) };
 }
 
 function recovery(rows, group, weekly, now, goal) {
-  const recent = lastSession(rows.filter(row => row.group === group));
+  const recent = lastSession(rows.filter(row => row.group === group && !row.warmup));
   const last = recent.reduce((latest, row) => Math.max(latest, row.at), 0);
   const recentlyTrained = recent.length && now - last <
     (recent.length < 4 ? 24 : recent.length < 8 ? 48 : 72) * HOUR;
@@ -424,6 +461,11 @@ function icon(name) {
   return '<svg class="icon" aria-hidden="true"><use href="#i-' + name + '"></use></svg>';
 }
 
+function completionCheck() {
+  return '<svg class="icon completion-check" aria-hidden="true" viewBox="0 0 24 24">'
+    + '<path pathLength="1" d="m5 12 4 4L19 6"></path></svg>';
+}
+
 function reportStorage(message = '') {
   const notice = $('#storage-error');
   notice.textContent = message;
@@ -446,7 +488,11 @@ function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return;
-    state = stateWithDefaults(JSON.parse(raw));
+    const saved = JSON.parse(raw);
+    state = stateWithDefaults(saved);
+    if (saved.profile?.goal !== state.profile?.goal && localStorage.getItem(STORAGE_KEY) === raw) {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+    }
   } catch {
     storageDamaged = true;
     reportStorage('Не удалось прочитать данные. Попробуйте импортировать резервную копию JSON.');
@@ -478,6 +524,8 @@ function loadDrafts() {
     const choice = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || '{}');
     if (choice && typeof choice === 'object') drafts = choice;
   } catch {}
+  const profileDraft = drafts['profile-data'];
+  if (typeof profileDraft?.goal === 'string') profileDraft.goal = normalizeGoal(profileDraft.goal);
   if (TABS.includes(drafts.tab)) tab = drafts.tab;
 }
 
@@ -621,10 +669,17 @@ function setChecklist(key, done) {
   const mark = button.querySelector('.check-mark');
   const status = done ? ' — выполнено' : ' — ещё не выполнено';
   if (button.querySelector('.check-status').textContent === status) return;
+  if (!mark.firstElementChild) mark.innerHTML = completionCheck();
   mark.classList.toggle('checked', done);
-  mark.innerHTML = done ? icon('check') : '';
   mark.setAttribute('aria-hidden', 'true');
   button.querySelector('.check-status').textContent = status;
+}
+
+function setGoalCompletion(element, done) {
+  const label = element.querySelector('.completion-label');
+  if (!label.firstElementChild) label.innerHTML = completionCheck() + 'Цель выполнена';
+  element.classList.toggle('goal-done', done);
+  label.hidden = !done;
 }
 
 function renderSteps() {
@@ -635,6 +690,7 @@ function renderSteps() {
   $('#day-steps-summary').textContent = summary;
   setMeter($('#steps-progress'), count, goal);
   setMeter($('#day-steps-progress'), count, goal);
+  setGoalCompletion($('#step-goal-card'), count >= goal);
   setChecklist('steps', count >= goal);
 }
 
@@ -651,6 +707,8 @@ function renderToday() {
   $('#calorie-caption').textContent = goal ? pretty(totals.calories) + ' / ' + pretty(goal.calories) : '';
   $('#protein-summary').textContent = pretty(totals.protein) + (goal ? ' / ' + pretty(goal.protein) : '') + ' г';
   setMeter($('#protein-progress'), totals.protein, goal?.protein);
+  setGoalCompletion($('#calorie-goal'), !!goal && totals.calories >= goal.calories);
+  setGoalCompletion($('#protein-goal'), !!goal && totals.protein >= goal.protein);
   $('#protein-progress').hidden = !goal;
   $('#nutrition-goals').hidden = !!goal;
   setChecklist('weight', state.weights.some(row => row.day === day));
@@ -699,7 +757,7 @@ function renderHistorySets(rows) {
   $('#history-list').innerHTML = rows.length ? '<ul class="item-list">' + rows.map(row => {
     const name = exerciseSlot(row.group, row.exercise) === row.group ? '' : row.exercise.trim();
     return '<li class="item-row"><div><strong class="history-exercise">' + GROUP_NAMES.get(row.group)
-      + (name ? ' · ' + htmlText(name) : '') + '</strong><small>' + setLoad(row) + ' · RIR '
+      + (name ? ' · ' + htmlText(name) : '') + '</strong><small>' + (row.warmup ? 'Разминка · ' : '') + setLoad(row) + ' · RIR '
       + (row.rir === 3 ? '3+' : row.rir) + '</small></div></li>';
   }).join('') + '</ul>'
     : emptyMessage('Подходов пока нет.');
@@ -710,14 +768,17 @@ function renderGroupChips(groups, selected, weekly) {
   const key = groups.map(([group]) => group).join(',');
   if (rail.dataset.groups !== key) {
     rail.innerHTML = groups.map(([group, name]) =>
-      '<button class="button secondary group-chip" type="button" data-action="training-group" data-value="'
-      + group + '"><strong>' + name + '</strong><small></small></button>').join('');
+      '<button class="button secondary group-chip goal-track" type="button" data-action="training-group" data-value="'
+      + group + '"><strong>' + name + '</strong><small></small><span class="completion-label" hidden></span></button>').join('');
     rail.dataset.groups = key;
   }
   for (const chip of rail.querySelectorAll('button')) {
     const group = chip.dataset.value;
     chip.setAttribute('aria-pressed', String(group === selected));
-    chip.querySelector('small').textContent = (weekly.get(group) ?? 0) + '/' + volumeGoal(state.profile, group).target;
+    const count = weekly.get(group) ?? 0;
+    const { target } = volumeGoal(state.profile, group);
+    chip.querySelector('small').textContent = count + '/' + target;
+    setGoalCompletion(chip, count >= target);
   }
 }
 
@@ -783,14 +844,15 @@ function currentExerciseSets(data, slot) {
 }
 
 function previousExerciseSets(data, slot) {
-  return lastSession(data.sets.filter(row => row.session !== data.active?.id && exerciseSlot(row.group, row.exercise) === slot))
+  return lastSession(data.sets.filter(row => !row.warmup && row.session !== data.active?.id &&
+    exerciseSlot(row.group, row.exercise) === slot))
     .sort((a, b) => a.at - b.at);
 }
 
 function draftValues(form, index) {
-  const { weight, reps, rir } = form.elements;
+  const { weight, reps, rir, warmup } = form.elements;
   return { index, weight: weight.value.slice(0, MAX_SET_INPUT_LENGTH), reps: reps.value.slice(0, MAX_SET_INPUT_LENGTH),
-    rir: rir.value };
+    rir: rir.value, warmup: warmup.checked };
 }
 
 function restoreTrainingDraft() {
@@ -870,18 +932,20 @@ function selectTrainingGroup(group) {
   }
 }
 
-function updateSetFields(form, group, slot, sets, previous) {
-  const { group: groupField, weight, reps, rir } = form.elements;
+function updateSetFields(form, group, slot, sets, previous, workCount) {
+  const { group: groupField, weight, reps, rir, warmup } = form.elements;
   groupField.value = group;
   const saved = state.active.draft?.inputs[slot];
-  const reference = previous[sets.length] ?? sets.at(-1);
+  const lastWork = sets.filter(row => !row.warmup).at(-1);
+  const reference = previous[workCount] ?? lastWork;
   const values = saved?.index === sets.length ? saved : {
-    weight: reference?.weight ?? '', reps: reference?.reps ?? '', rir: sets.at(-1)?.rir ?? 2,
+    weight: reference?.weight ?? '', reps: reference?.reps ?? '', rir: lastWork?.rir ?? 2,
   };
   for (const field of [weight, reps, rir]) {
     const value = String(values[field.name]);
     if (field.value !== value) field.value = value;
   }
+  warmup.checked = values.warmup ?? false;
 }
 
 function fillPreviousSet(index) {
@@ -920,23 +984,30 @@ function showWarmUp(open) {
   renderWarmUp();
 }
 
-function trainingAdvice(previous, sets, goal) {
-  if (!previous.length) {
-    return '<h2>Ориентир на тренировку</h2><p>Появится после первой завершённой тренировки с этим упражнением.</p>';
+function trainingAdvice(rows, range, goal) {
+  const onCut = goal === 'cut_mild' || goal === 'cut_aggressive';
+  const note = onCut ? '<p>На дефиците удержание прошлых повторений и веса — уже победа.</p>' : '';
+  if (!rows.length) return '<p>Запишите рабочие подходы и завершите тренировку, чтобы получить первую цель.</p>' + note;
+
+  const [min, max] = range;
+  const { previous, rangeComplete, next } = progression(rows, range);
+  const summary = previous.join(' / ');
+  if (rangeComplete) {
+    const nextWeight = rows.every(row => row.weight <= 997.5)
+      ? 'Добавьте +2,5 кг и начните с ≈ ' + min + ' повторений.'
+      : 'Прибавка превысит предел записи в 1 000 кг.';
+    return '<p><b>Диапазон ' + min + '–' + max + ' закрыт (' + summary + ')!</b> ' + nextWeight + '</p>' + note;
   }
-  if (goal === 'lose') {
-    const latest = sets.at(-1);
-    const baseline = previous[sets.length - 1];
-    const retained = latest && baseline && latest.weight >= baseline.weight && latest.reps >= baseline.reps;
-    const next = previous[sets.length] ?? previous.at(-1);
-    return '<h2>Удержание нагрузки на сушке</h2><strong>' + setLoad(next) + '</strong><p>'
-      + (retained ? 'Отлично! Вес и повторения прошлого подхода удержаны.'
-        : 'Ориентир — вес и повторения прошлой тренировки.') + '</p>';
+  return '<p>Прошлый раз: ' + summary + ' → <b>Цель сегодня: ' + next.join(' / ')
+    + '</b> (дойти до ' + max + ' во всех подходах).</p>' + note;
+}
+
+function rirCue(group) {
+  if (['chest', 'back'].includes(group)) return 'База: держите 1–3 RIR (в запасе 1–3 повторения)';
+  if (['biceps', 'triceps', 'forearms', 'shoulders'].includes(group)) {
+    return 'Изоляция: 1–2 RIR, в последнем подходе можно 0–1 RIR';
   }
-  const suggested = progression(previous);
-  return '<h2>Цель прогрессии</h2><strong>' + setLoad(suggested) + '</strong><p>Прошлый тоннаж '
-    + pretty(suggested.tonnage) + ' кг · цель ' + pretty(suggested.goalVolume) + ' кг ('
-    + signed(suggested.delta) + ' кг)</p>';
+  return '';
 }
 
 function renderTraining() {
@@ -961,22 +1032,31 @@ function renderTraining() {
   renderExerciseChips(group, slot);
   const previous = previousExerciseSets(state, slot);
   const sets = currentExerciseSets(state, slot);
-  $('#training-advice').innerHTML = trainingAdvice(previous, sets, state.profile?.goal);
+  const range = state.repRanges[slot] ?? defaultRepRange(group);
+  $('#rep-range').value = range;
+  $('#training-advice').innerHTML = trainingAdvice(previous, REP_RANGES[range], state.profile?.goal);
+  const cue = $('#training-rir');
+  cue.textContent = rirCue(group);
+  cue.hidden = !cue.textContent;
   $('#training-plateau').hidden = !hasPlateau(completedExerciseSessions(state, slot));
   $('#record-badge').hidden = recordBadgeExercise !== slot;
   const note = $('#group-note');
   const savedNote = state.notes[slot] ?? '';
   if (note.value !== savedNote) note.value = savedNote;
 
-  updateSetFields(form, group, slot, sets, previous);
-  $('#saved-sets').innerHTML = sets.map((row, index) =>
-    '<tr class="set-done' + (row.id === highlightedSet ? ' is-new' : '') + '"><th scope="row">' + (index + 1)
-    + '</th><td>' + previousSetButton(previous[index], index) + '</td><td>' + pretty(row.weight) + '</td><td>' + row.reps
-    + '</td><td>' + (row.rir === 3 ? '3+' : row.rir) + '</td><td><button type="button" class="button quiet square" data-action="delete-set" data-id="'
-    + row.id + '" aria-label="Удалить подход ' + (index + 1) + '">' + icon('trash') + '</button></td></tr>').join('');
+  let workIndex = 0;
+  $('#saved-sets').innerHTML = sets.map((row, index) => {
+    const previousCell = row.warmup ? 'Разминка' : previousSetButton(previous[workIndex], workIndex++);
+    return '<tr class="set-done' + (row.id === highlightedSet ? ' is-new' : '') + '"><th scope="row">'
+      + '<span class="set-number">' + (index + 1) + completionCheck() + '</span></th><td>' + previousCell
+      + '</td><td>' + pretty(row.weight) + '</td><td>' + row.reps + '</td><td>' + (row.rir === 3 ? '3+' : row.rir)
+      + '</td><td><button type="button" class="button quiet square" data-action="delete-set" data-id="'
+      + row.id + '" aria-label="Удалить подход ' + (index + 1) + '">' + icon('trash') + '</button></td></tr>';
+  }).join('');
+  updateSetFields(form, group, slot, sets, previous, workIndex);
   highlightedSet = null;
   $('#next-set').textContent = sets.length + 1;
-  $('#previous-set').innerHTML = previousSetButton(previous[sets.length], sets.length);
+  $('#previous-set').innerHTML = previousSetButton(previous[workIndex], workIndex);
   renderWarmUp();
 }
 
@@ -1032,7 +1112,7 @@ function chartPoints(metric, sets, group, slot = '') {
     for (const row of state.nutrition) totals.set(row.day, (totals.get(row.day) ?? 0) + row.calories);
   } else {
     for (const row of sets) {
-      if ((group && row.group !== group) || (slot && exerciseSlot(row.group, row.exercise) !== slot)) continue;
+      if (row.warmup || (group && row.group !== group) || (slot && exerciseSlot(row.group, row.exercise) !== slot)) continue;
       const previous = totals.get(row.day) ?? 0;
       totals.set(row.day, metric === 'peak' ? Math.max(previous, row.weight) : previous + row.weight * row.reps);
     }
@@ -1230,20 +1310,23 @@ function renderCheckIn() {
     summary.textContent = 'Для точной автокоррекции взвешивайтесь минимум 2–3 раза в неделю';
   } else {
     summary.textContent = 'Средний вес: ' + pretty(check.before) + ' → ' + pretty(check.after)
-      + ' кг (' + signed(check.change) + '%).';
+      + ' кг. За неделю ' + signed(check.actualWeeklyChange) + ' кг при цели '
+      + signed(check.targetWeeklyChange) + ' кг.';
     why.hidden = explanation.hidden = false;
     const basis = 'Сравниваем средние за две недели, чтобы сгладить суточные колебания веса. ';
     if (check.locked) {
       explanation.textContent = basis + 'Следующее изменение доступно с ' + shortDay.format(dateFromDay(check.nextDate)) + '.';
-    } else if (!check.canApply) {
-      explanation.textContent = basis + 'Пересчитайте исходную цель в профиле перед новой коррекцией.';
     } else if (check.delta) {
-      const direction = check.delta < 0 ? 'Снижение оказалось меньше 0,25%.' : 'Рост оказался меньше 0,15%.';
+      const direction = check.delta < 0 ? 'Средний вес выше целевого темпа.' : 'Средний вес ниже целевого темпа.';
       explanation.textContent = basis + direction + ' Предлагаем ' + signed(check.delta)
-        + ' ккал: новая цель ' + pretty(targets(state.profile).calories + check.delta) + ' ккал в день.';
+        + ' ккал. Новая цель — ' + pretty(check.nextCalories) + ' ккал в день.'
+        + (check.delta !== check.suggested ? ' Изменение ограничено минимальной нормой.' : '');
       apply.hidden = false;
+    } else if (check.suggested) {
+      explanation.textContent = basis + 'Текущая цель уже на минимальной норме '
+        + pretty(check.nextCalories) + ' ккал в день.';
     } else {
-      explanation.textContent = basis + 'По цели и динамике веса менять норму на этой неделе не требуется.';
+      explanation.textContent = basis + 'Темп в пределах ±0,2 кг от цели. Менять норму не требуется.';
     }
   }
 }
@@ -1273,19 +1356,20 @@ function renderProgress() {
   const weekly = aggregateWeek(rows, day);
   const groups = visibleGroups(state.profile);
   const goal = state.profile?.goal ?? 'maintain';
-  const ranges = volumeRanges(goal);
-  $('#weekly-description').textContent = TRAINING_GOAL_LABEL[goal] + ' · приоритет '
-    + rangeText(ranges.priority) + ' подходов, база ' + rangeText(ranges.base) + '.';
+  $('#weekly-description').textContent = goalPlan(goal).label + ' · приоритет '
+    + rangeText(priorityVolume(goal)) + ' рабочих подходов.';
   $('#weekly-list').innerHTML = '<div class="weekly">' + groups.map(([group, name]) => {
     const count = weekly.get(group) ?? 0;
-    const { low, high, priority } = volumeGoal(state.profile, group);
+    const { low, high, target, priority } = volumeGoal(state.profile, group);
     const band = count < low ? 'low' : count > high ? 'high' : '';
-    return '<div class="weekly-line"><div class="weekly-label"><strong>' + name
+    const completed = count >= target;
+    return '<div class="weekly-line goal-track' + (completed ? ' goal-done' : '') + '"><div class="weekly-label"><strong>' + name
       + (priority ? ' <span class="badge priority">Приоритет</span>' : '') + '</strong>'
-      + '<span class="badge ' + band + '">' + count + ' подх. · цель ' + low + '–' + high + '</span></div>'
+      + '<span class="badge ' + band + '">' + count + '/' + target + ' · ' + low + '–' + high + '</span></div>'
       + '<div class="weekly-rail" aria-hidden="true" style="--goal-start:' + low / high * 100
       + '%"><span class="weekly-fill ' + band + '" style="width:'
-      + Math.min(100, count / high * 100) + '%"></span></div></div>';
+      + Math.min(100, count / high * 100) + '%"></span></div>'
+      + (completed ? '<span class="completion-label">' + completionCheck() + 'Цель выполнена</span>' : '') + '</div>';
   }).join('') + '</div>';
 
   renderAnalytics(rows);
@@ -1309,22 +1393,26 @@ function renderProfile() {
 }
 
 function updatePriorityOptions(form) {
-  const active = new Set(visibleGroups({ focus: form.elements.focus.value }).map(([group]) => group));
+  const focus = form.elements.focus.value;
+  const active = new Set(visibleGroups({ focus }).map(([group]) => group));
+  if (focus === 'upper_min_legs') active.delete('legs');
   const options = [...form.querySelectorAll('[data-priority]')];
   const count = options.filter(input => active.has(input.dataset.priority) && input.checked).length;
   for (const input of options) {
     const visible = active.has(input.dataset.priority);
     input.parentElement.hidden = !visible;
-    input.disabled = !visible || (count >= 2 && !input.checked);
+    input.disabled = !visible || (count >= MAX_PRIORITIES && !input.checked);
   }
 }
 
 function updateGoalHint(form) {
   const goal = form.elements.goal.value;
-  const { priority, base } = volumeRanges(goal);
-  const context = goal === 'lose' ? 'На дефиците объём подходов ниже для восстановления.'
-    : TRAINING_GOAL_LABEL[goal] + ' · приоритет ' + rangeText(priority) + ' подходов, база ' + rangeText(base) + '.';
-  form.querySelector('#goal-training-hint').textContent = context + ' Цель по белку — ' + pretty(proteinRate(goal)) + ' г/кг.';
+  const plan = goalPlan(goal);
+  const pace = plan.weekly === 0 ? 'Стабильный вес' : 'Ориентир ' + signed(plan.weekly) + ' кг/нед';
+  const context = goal === 'cut_aggressive' ? ' Недельный объём снижен примерно на 20% для восстановления.'
+    : goal === 'cut_mild' ? ' Ориентир в тренировках — сохранить силу.' : '';
+  form.querySelector('#goal-training-hint').textContent = pace + ' · ' + signed(plan.calories)
+    + ' ккал от суточного расхода · белок ' + pretty(plan.protein) + ' г/кг.' + context;
 }
 
 function refreshProfileForm() {
@@ -1348,8 +1436,8 @@ function saveProfile(form) {
     .filter(group => Object.hasOwn(fields, 'priority-' + group));
   const profile = { sex: fields.sex, age: numeric(fields.age), height: numeric(fields.height), weight: numeric(fields.weight),
     activity: fields.activity, goal: fields.goal, focus: fields.focus, priorities };
-  if (priorities.length > 2) {
-    formError(form, 'Выберите не более двух приоритетных групп.');
+  if (priorities.length > MAX_PRIORITIES) {
+    formError(form, 'Выберите не более трёх приоритетных групп.');
     return;
   }
   if (!validProfile(profile)) {
@@ -1497,9 +1585,9 @@ function applyCheckIn() {
   const date = localDay();
   if (!commit(latest => {
     const check = weeklyCheckIn(latest, date);
-    if (check.status !== 'ready' || check.locked || !check.delta || !check.canApply) return null;
+    if (check.status !== 'ready' || check.locked || !check.delta) return null;
     return { ...latest, lastCheckIn: date, profile: { ...latest.profile,
-      calorieAdjustment: latest.profile.calorieAdjustment + check.delta } };
+      calorieAdjustment: check.adjustment } };
   })) return;
   syncDay();
   renderCheckIn();
@@ -1527,6 +1615,17 @@ function finishTraining() {
   toast('Тренировка завершена');
 }
 
+function saveRepRange(range) {
+  if (!state.active || !Object.hasOwn(REP_RANGES, range)
+      || !selectTrainingExercise($('#training-exercise').value)) return;
+  const { active } = state;
+  const group = trainingGroup(state);
+  const slot = exerciseSlot(group, active.draft?.exercises?.[group]);
+  commit(latest => latest.active?.id === active.id
+    ? { ...latest, repRanges: { ...latest.repRanges, [slot]: range } } : null);
+  renderTraining();
+}
+
 function saveSet(form) {
   if (!state.active || !selectTrainingExercise($('#training-exercise').value)) return;
   const fields = Object.fromEntries(new FormData(form));
@@ -1542,22 +1641,24 @@ function saveSet(form) {
   const exercise = state.active.draft?.exercises?.[fields.group] ?? GROUP_NAMES.get(fields.group);
   const slot = exerciseSlot(fields.group, exercise);
   const now = Date.now();
-  const row = { ...entry(now), session, group: fields.group, exercise, weight, reps, rir };
+  const warmup = form.elements.warmup.checked;
+  const row = { ...entry(now), session, group: fields.group, exercise, weight, reps, rir, ...(warmup ? { warmup } : {}) };
   let newRecord = false;
   if (!commit(latest => {
     if (latest.active?.id !== session || !visibleGroups(latest.profile).some(([group]) => group === fields.group)) return null;
     const draft = latest.active.draft;
-    newRecord = beatsExerciseRecord(latest, row);
+    newRecord = !warmup && beatsExerciseRecord(latest, row);
     const inputs = { ...draft?.inputs };
     delete inputs[slot];
     const exercises = { ...draft?.exercises };
     if (slot === row.group) delete exercises[row.group];
     else exercises[row.group] = exercise;
-    return { ...latest, sets: [...latest.sets, row], active: { ...latest.active,
-      timerEnd: now + restSeconds(reps) * 1000, draft: { group: row.group, exercises, inputs } } };
+    const timerEnd = warmup ? latest.active.timerEnd : now + restSeconds(row.group) * 1000;
+    return { ...latest, sets: [...latest.sets, row],
+      active: { ...latest.active, timerEnd, draft: { group: row.group, exercises, inputs } } };
   })) return;
   if (newRecord) recordBadgeExercise = slot;
-  pendingBeep = 0;
+  if (!warmup) pendingBeep = 0;
   highlightedSet = row.id;
   formError(form);
   syncDay();
@@ -1567,7 +1668,7 @@ function saveSet(form) {
     $('#record-badge').animate([{ opacity: .2, transform: 'scale(.94)' }, { opacity: 1, transform: 'scale(1)' }],
       { duration: 230, easing: 'ease-out' });
   }
-  toast(newRecord ? '🏆 Новый рекорд (PR)!' : 'Подход записан');
+  toast(newRecord ? '🏆 Новый рекорд (PR)!' : warmup ? 'Разминочный подход записан' : 'Подход записан');
 }
 
 function setTimer(seconds) {
@@ -1910,6 +2011,8 @@ function onChange(event) {
     renderAnalytics();
   } else if (field.id === 'history-date') {
     renderHistorySets(visibleSets(state).filter(row => row.day === field.value).sort((a, b) => b.at - a.at));
+  } else if (field.id === 'rep-range') {
+    saveRepRange(field.value);
   } else if (field.form?.id === 'set-form') {
     saveSetDraft(field.form);
   } else if (field.form?.id === 'profile-data' && (field.name === 'focus' || field.dataset.priority)) {

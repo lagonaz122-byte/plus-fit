@@ -26,7 +26,7 @@
     <symbol id="i-profile" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.2"/><path d="M5 20v-1a7 5 0 0 1 14 0v1"/></symbol>
     <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13" r="7"/><path d="M12 9v4l2 2M10 3h4m4 4 1-1"/></symbol>
     <symbol id="i-arrow" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
-    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path pathLength="1" d="m5 12 4 4L19 6"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14m-9-3h4m-7 3v11a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2V7m-6 3v6m4-6v6"/></symbol>
     <symbol id="i-food" viewBox="0 0 24 24"><path d="M4 4v5a3 3 0 0 0 6 0V4M7 4v16m13-16c-4 1-5 5-5 9h5m0-9v16"/></symbol>
     <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 3v12m-5-7 5-5 5 5M5 14v5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5"/></symbol>
@@ -48,13 +48,14 @@
         <div class="page-heading"><h1 id="today-title" tabindex="-1">Сегодня</h1></div>
         <div class="dashboard">
           <section class="day-overview" aria-label="Сводка дня">
-            <div class="calorie-capsule">
+            <div class="calorie-capsule goal-track" id="calorie-goal">
               <span id="calorie-label">Калории</span>
               <strong><span id="calorie-value">0</span> <small>ккал</small></strong>
               <span id="calorie-caption"></span>
+              <span class="completion-label" hidden></span>
             </div>
             <div class="day-meters">
-              <div><p><strong id="protein-label">Белок</strong><span id="protein-summary"></span></p><progress id="protein-progress" class="meter" aria-labelledby="protein-label"></progress></div>
+              <div class="protein-goal goal-track" id="protein-goal"><p><strong id="protein-label">Белок</strong><span id="protein-summary"></span></p><progress id="protein-progress" class="meter" aria-labelledby="protein-label"></progress><span class="completion-label" hidden></span></div>
               <div><p><strong id="day-steps-label">Шаги</strong><span id="day-steps-summary"></span></p><progress id="day-steps-progress" class="meter" aria-labelledby="day-steps-label"></progress></div>
             </div>
           </section>
@@ -111,9 +112,10 @@
             <div id="weekly-summary" class="weekly-summary"></div>
             <div id="recovery-list"></div>
           </article>
-          <article class="card roomy" aria-labelledby="steps-title">
+          <article class="card roomy goal-track" id="step-goal-card" aria-labelledby="steps-title">
             <div class="section-head"><div class="section-icon training"><svg class="icon" aria-hidden="true"><use href="#i-today"></use></svg></div><div><h2 id="steps-title" tabindex="-1">Шаги сегодня</h2><p id="steps-summary"></p></div></div>
             <progress id="steps-progress" class="steps-progress" aria-labelledby="steps-title"></progress>
+            <span class="completion-label" hidden></span>
             <div class="quick-actions step-actions" aria-label="Быстро добавить шаги">
               <button type="button" class="button secondary" data-action="add-steps" data-value="2000">+2 000</button>
               <button type="button" class="button secondary" data-action="add-steps" data-value="5000">+5 000</button>
@@ -145,7 +147,18 @@
             </div>
           </div>
           <article class="card roomy training-context" aria-label="Рекомендации и заметка">
+            <div class="progression-heading">
+              <h2>Цель прогрессии</h2>
+              <label for="rep-range">Повторения</label>
+              <select id="rep-range">
+                <option value="5-8">5–8</option>
+                <option value="6-10">6–10</option>
+                <option value="8-12">8–12</option>
+                <option value="12-20">12–20</option>
+              </select>
+            </div>
             <div id="training-advice" class="training-advice"></div>
+            <p id="training-rir" class="subtle" hidden></p>
             <p id="training-plateau" class="notice plateau" hidden>Обнаружено плато: попробуйте сменить диапазон повторений (например, на 12–15) или провести разгрузочную тренировку (−30% подходов).</p>
             <label class="group-note">Закреплённая заметка<textarea id="group-note" rows="2" maxlength="1000" placeholder="Например, положение сиденья тренажёра"></textarea></label>
           </article>
@@ -173,14 +186,15 @@
                 <button class="button secondary" type="button" data-action="weight" data-value="2.5" aria-label="Увеличить вес на 2,5 кг">+2,5 кг</button>
               </div>
               <div id="warm-up-result" class="warm-up-result" role="status" hidden></div>
+              <label class="warm-up-entry"><input name="warmup" type="checkbox"> Разминочный подход</label>
             </form>
             <p id="record-badge" class="badge record-badge" role="status" hidden>🏆 Новый рекорд (PR)!</p>
           </article>
           <div class="manual-rest" role="group" aria-label="Запуск таймера отдыха вручную">
             <span>Отдых</span>
             <button type="button" class="button secondary" data-action="timer" data-value="75">1:15</button>
-            <button type="button" class="button secondary" data-action="timer" data-value="120">2:00</button>
-            <button type="button" class="button secondary" data-action="timer" data-value="180">3:00</button>
+            <button type="button" class="button secondary" data-action="timer" data-value="105">1:45</button>
+            <button type="button" class="button secondary" data-action="timer" data-value="150">2:30</button>
           </div>
           <button type="button" class="button secondary wide" data-action="finish"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Завершить тренировку</button>
         </div>
@@ -436,15 +450,21 @@
       <label>Уровень активности<select name="activity" required>
         <option value="low">Преимущественно сидячий день</option><option value="light">Лёгкая активность</option><option value="medium">Умеренная активность</option><option value="high">Высокая активность</option><option value="veryHigh">Очень высокая активность</option>
       </select></label>
-      <label>Цель<select name="goal" aria-describedby="goal-training-hint" required><option value="maintain">Поддержание</option><option value="lose">Похудение (−15%)</option><option value="gain">Набор массы (+10%)</option></select></label>
+      <label>Цель<select name="goal" aria-describedby="goal-training-hint" required>
+        <option value="cut_mild">Комфортная сушка (−0,4 кг/нед)</option>
+        <option value="cut_aggressive">Активная сушка (−0,7 кг/нед)</option>
+        <option value="maintain" selected>Поддержание / Рекомпозиция</option>
+        <option value="bulk_lean">Чистый набор массы (+0,25 кг/нед)</option>
+      </select></label>
       <p class="subtle" id="goal-training-hint" aria-live="polite"></p>
       <fieldset><legend>Фокус тренировок</legend><div class="segmented focus-options">
         <label><input type="radio" name="focus" value="whole" checked><span>Всё тело</span></label>
-        <label><input type="radio" name="focus" value="upper"><span>Без низа тела</span></label>
+        <label><input type="radio" name="focus" value="upper_min_legs"><span>Верх + минимум на ноги</span></label>
+        <label><input type="radio" name="focus" value="upper"><span>Только верх (без ног)</span></label>
       </div></fieldset>
       <fieldset aria-describedby="priority-help">
         <legend>Приоритет мышечных групп</legend>
-        <p id="priority-help" class="subtle">Выберите до двух групп</p>
+        <p id="priority-help" class="subtle">Выберите до трёх групп</p>
         <div class="priority-options"></div>
       </fieldset>
       <div class="form-error" role="alert" hidden></div>

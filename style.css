@@ -166,6 +166,8 @@ legend { padding: 0 0 4px; }
 }
 .segmented input:checked + span { background: var(--surface); color: var(--text); font-weight: 760; }
 .segmented input:focus-visible + span, .toggle input:focus-visible + .switch { outline: 2px solid var(--blue); outline-offset: -2px; }
+.focus-options { display: grid; }
+.focus-options span { justify-items: start; padding-inline: 9px; }
 .form-error { color: var(--red); font-size: .85rem; }
 .notice { padding: 12px; border-radius: 13px; margin-bottom: 12px; background: var(--fill); }
 .notice.error { color: var(--red); background: var(--red-soft); }
@@ -290,6 +292,7 @@ dialog::backdrop { background: rgb(20 23 34 / .55); }
 .day-meters { display: grid; align-content: center; gap: 9px; min-width: 0; }
 .day-meters p { display: flex; justify-content: space-between; gap: 3px 6px; flex-wrap: wrap; font-size: .73rem; }
 .day-meters span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.protein-goal { margin: -4px -5px; padding: 3px 4px; border: 1px solid transparent; border-radius: 9px; }
 .meter { display: block; width: 100%; height: 5px; margin-top: 3px; border: 0; border-radius: 6px; overflow: hidden; appearance: none; background: var(--fill); color: var(--blue); }
 .meter::-webkit-progress-bar { background: var(--fill); }
 .meter::-webkit-progress-value { background: currentColor; border-radius: 6px; }
@@ -301,9 +304,23 @@ dialog::backdrop { background: rgb(20 23 34 / .55); }
   display: flex; align-items: center; gap: 9px; width: 100%; min-height: 44px;
   padding: 0; border: 0; background: none; color: var(--text); text-align: left; font-size: .86rem; font-weight: 620;
 }
-.check-mark { display: grid; place-items: center; width: 18px; height: 18px; flex: none; border: 1px solid var(--line-strong); border-radius: 6px; }
+.check-mark { display: grid; place-items: center; width: 18px; height: 18px; flex: none; border: 1px solid var(--line-strong); border-radius: 6px; transition: background-color .24s ease, border-color .24s ease; }
 .check-mark.checked { border-color: var(--green); background: var(--green-soft); color: var(--green); }
 .check-mark .icon { width: 13px; height: 13px; stroke-width: 2.4; }
+.completion-check path { stroke-dasharray: 1; stroke-dashoffset: 0; transition: stroke-dashoffset .26s ease-out; }
+.check-mark:not(.checked) .completion-check path { stroke-dashoffset: 1; }
+.check-mark.checked .completion-check,
+.completion-label .completion-check,
+.set-done.is-new .completion-check { animation: completion-spring .36s ease-out; }
+.check-mark.checked .completion-check path,
+.completion-label .completion-check path,
+.set-done.is-new .completion-check path { animation: completion-draw .26s ease-out; }
+@keyframes completion-spring {
+  0% { transform: scale(.74); }
+  64% { transform: scale(1.13); }
+  100% { transform: scale(1); }
+}
+@keyframes completion-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 .check-arrow { margin-inline-start: auto; width: 15px; height: 15px; color: var(--muted); }
 .weekly-summary { margin-top: 11px; }
 .weekly-summary p { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: .78rem; }
@@ -341,9 +358,11 @@ dialog::backdrop { background: rgb(20 23 34 / .55); }
 .exercise-chip[aria-pressed="true"] { border-color: var(--blue); background: var(--blue-soft); color: var(--blue); }
 .history-exercise { overflow-wrap: anywhere; }
 .training-context { display: grid; gap: 8px; }
+.progression-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 5px 8px; }
+.progression-heading select { width: auto; margin: 0; }
 .training-advice { display: grid; justify-items: start; gap: 3px; }
-.training-advice strong { font-size: 1.12rem; font-variant-numeric: tabular-nums; }
 .training-advice p { color: var(--muted); font-size: .78rem; }
+.training-advice b { color: var(--text); font-weight: 720; }
 .training-context .group-note { margin: 0; }
 .set-card { padding: 12px 7px; }
 .set-card h2, .set-card .form-error { padding-inline: 5px; }
@@ -369,6 +388,8 @@ dialog::backdrop { background: rgb(20 23 34 / .55); }
 .set-table .set-done { color: var(--green); background: var(--green-soft); }
 .set-table .set-done.is-new td, .set-table .set-done.is-new th { animation: confirm-set .35s ease-out; }
 @keyframes confirm-set { from { background: var(--green); color: var(--bg); } to { background: transparent; } }
+.set-number { display: grid; justify-items: center; }
+.set-number .completion-check { width: 13px; height: 13px; stroke-width: 2.2; }
 .set-table .set-done .button { color: var(--green); }
 .set-table .set-done .button .icon { width: 17px; height: 17px; }
 .set-table .save-set { color: var(--primary-text); border-radius: 10px; }
@@ -379,12 +400,23 @@ dialog::backdrop { background: rgb(20 23 34 / .55); }
 .warm-up-result ul { display: grid; gap: 5px; list-style: none; padding: 0; margin: 0; font-variant-numeric: tabular-nums; }
 .warm-up-result li { display: flex; justify-content: space-between; gap: 6px; }
 .warm-up-result li span { color: var(--muted); }
+.warm-up-entry { display: flex; align-items: center; gap: 6px; min-height: 44px; margin-top: 5px; }
+.warm-up-entry input { width: 18px; height: 18px; margin: 0; accent-color: var(--blue); }
 .notification-setting { display: grid; gap: 5px; }
 #quick-weigh { max-width: 325px; }
 #quick-weigh .form-error { margin: 0; }
 .manual-rest { display: flex; align-items: center; justify-content: end; gap: 6px; color: var(--muted); font-size: .82rem; }
 .manual-rest span { margin-right: auto; }
 .manual-rest .button { font-variant-numeric: tabular-nums; }
+.goal-track { transition: background-color .3s ease, border-color .3s ease, transform .16s ease; }
+.weekly-line.goal-track { padding: 5px 6px; border: 1px solid transparent; border-radius: 9px; }
+.goal-track.goal-done { border-color: #10B981; background: rgba(16, 185, 129, .14); }
+.goal-done .completion-label {
+  display: inline-flex; align-items: center; gap: 3px; color: var(--green);
+  font-size: .68rem; font-weight: 680; line-height: 1.15;
+}
+.completion-label .completion-check { width: 14px; height: 14px; stroke-width: 2.1; }
+#step-goal-card .completion-label { margin-top: 6px; }
 .rest-bar {
   position: fixed; z-index: 4; left: max(10px, env(safe-area-inset-left)); right: max(10px, env(safe-area-inset-right));
   bottom: calc(var(--bottom) + var(--nav-height) + 5px); height: 46px; max-width: 578px; margin-inline: auto;
