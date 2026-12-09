@@ -137,6 +137,13 @@
         </div>
         <div id="training-active" class="screen-stack" hidden>
           <div id="training-groups" class="chip-rail group-rail" role="group" aria-label="Мышечные группы"></div>
+          <div class="card exercise-picker">
+            <label for="training-exercise">Упражнение</label>
+            <input id="training-exercise" maxlength="80" autocomplete="off" enterkeyhint="done" placeholder="Название, например: Жим гантелей">
+            <div id="training-exercises" class="chip-rail exercise-rail" role="group" aria-label="Ваши упражнения">
+              <button type="button" class="button secondary exercise-chip" data-action="new-exercise">+ Новое</button>
+            </div>
+          </div>
           <article class="card roomy training-context" aria-label="Рекомендации и заметка">
             <div id="training-advice" class="training-advice"></div>
             <p id="training-plateau" class="notice plateau" hidden>Обнаружено плато: попробуйте сменить диапазон повторений (например, на 12–15) или провести разгрузочную тренировку (−30% подходов).</p>
@@ -147,7 +154,7 @@
             <form id="set-form" novalidate>
               <input name="group" type="hidden">
               <table class="set-table">
-                <caption class="visually-hidden">Подходы выбранной мышечной группы</caption>
+                <caption class="visually-hidden">Подходы выбранного упражнения</caption>
                 <colgroup><col class="set-col-index"><col class="set-col-previous"><col class="set-col-weight"><col class="set-col-reps"><col class="set-col-rir"><col class="set-col-action"></colgroup>
                 <thead><tr><th scope="col">Сет</th><th scope="col">Прошлый раз</th><th scope="col">Вес (кг)</th><th scope="col">Повт.</th><th scope="col"><abbr title="Запас повторений">RIR</abbr></th><th scope="col"><span class="visually-hidden">Действие</span></th></tr></thead>
                 <tbody id="saved-sets"></tbody>
@@ -193,6 +200,7 @@
               <h2 id="chart-title">Вес тела</h2>
               <label id="chart-group-field" hidden><span class="visually-hidden">Мышечная группа</span><select id="chart-group"></select></label>
             </div>
+            <label id="chart-exercise-field" class="chart-select" hidden><span class="visually-hidden">Упражнение для графика</span><select id="chart-exercise"></select></label>
             <div class="chart-metrics">
               <div><p>Среднее</p><strong id="chart-average">—</strong></div>
               <div><p>Разница</p><strong id="chart-delta">—</strong></div>

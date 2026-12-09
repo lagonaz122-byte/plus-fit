@@ -29,7 +29,7 @@ const TRAINING_GOAL_LABEL = { lose: 'Сушка', maintain: 'Поддержан�
 function emptyState() {
   return { version: 1, profile: null, nutrition: [], sets: [], weights: [], active: null,
     settings: { theme: 'dark', sound: true, stepGoal: DEFAULT_STEP_GOAL },
-    lastCheckIn: null, notes: {}, presets: [], steps: {}, barcodeProducts: {} };
+    lastCheckIn: null, notes: {}, exerciseNames: {}, presets: [], steps: {}, barcodeProducts: {} };
 }
 
 function localDay(value = Date.now()) {
@@ -127,9 +127,31 @@ function validSetDraft(value) {
     && ['0', '1', '2', '3'].includes(value.rir);
 }
 
+function validExerciseName(name) {
+  return typeof name === 'string' && name.trim().length > 0 && name.length <= MAX_EXERCISE_LENGTH;
+}
+
+function exerciseKey(name) {
+  return (name ?? '').trim().toLowerCase();
+}
+
+function exerciseSlot(group, name) {
+  const key = exerciseKey(name);
+  return !key || key === exerciseKey(GROUP_NAMES.get(group)) ? group : group + ':' + key;
+}
+
+function validExerciseSlot(slot) {
+  const [group, ...parts] = slot.split(':');
+  const name = parts.join(':');
+  return GROUP_NAMES.has(group) && (slot === group || (name.length <= 2 * MAX_EXERCISE_LENGTH &&
+    exerciseSlot(group, name) === slot));
+}
+
 function validTrainingDraft(draft) {
-  return draft && GROUP_NAMES.has(draft.group) && validMap(draft.inputs, (group, value) =>
-    GROUP_NAMES.has(group) && validSetDraft(value));
+  return draft && GROUP_NAMES.has(draft.group) && validMap(draft.inputs, (slot, value) =>
+    validExerciseSlot(slot) && validSetDraft(value))
+    && (!Object.hasOwn(draft, 'exercises') || validMap(draft.exercises, (group, name) =>
+      GROUP_NAMES.has(group) && validExerciseName(name)));
 }
 
 function validState(data) {
@@ -139,7 +161,9 @@ function validState(data) {
     && (!Object.hasOwn(settings, 'stepGoal') || numberIn(settings.stepGoal, 1, MAX_STEPS, true))
     && (!Object.hasOwn(data, 'lastCheckIn') || data.lastCheckIn === null || validDay(data.lastCheckIn))
     && (!Object.hasOwn(data, 'notes') || validMap(data.notes, (key, value) =>
-      GROUP_NAMES.has(key) && typeof value === 'string' && value.length <= MAX_NOTE_LENGTH))
+      validExerciseSlot(key) && typeof value === 'string' && value.length <= MAX_NOTE_LENGTH))
+    && (!Object.hasOwn(data, 'exerciseNames') || validMap(data.exerciseNames, (group, names) =>
+      GROUP_NAMES.has(group) && Array.isArray(names) && names.every(validExerciseName)))
     && (!Object.hasOwn(data, 'steps') || validMap(data.steps, (key, value) =>
       validDay(key) && numberIn(value, 0, MAX_STEPS, true)))
     && (!Object.hasOwn(data, 'presets') || validEntries(data.presets, row => validFood(row) && validFoodName(row.name)))
@@ -244,10 +268,10 @@ function metrics(rows) {
   return { peak, tonnage };
 }
 
-function completedGroupSessions(data, group) {
+function completedExerciseSessions(data, slot) {
   const sessions = new Map();
   for (const row of data.sets) {
-    if (row.group !== group || row.session === data.active?.id) continue;
+    if (exerciseSlot(row.group, row.exercise) !== slot || row.session === data.active?.id) continue;
     if (!sessions.has(row.session)) sessions.set(row.session, []);
     sessions.get(row.session).push(row);
   }
@@ -267,10 +291,11 @@ function hasPlateau(sessions) {
   });
 }
 
-function beatsGroupRecord(data, nextSet) {
-  const history = completedGroupSessions(data, nextSet.group);
+function beatsExerciseRecord(data, nextSet) {
+  const slot = exerciseSlot(nextSet.group, nextSet.exercise);
+  const history = completedExerciseSessions(data, slot);
   if (!history.length) return false;
-  const current = metrics(data.sets.filter(row => row.session === nextSet.session && row.group === nextSet.group));
+  const current = metrics(currentExerciseSets(data, slot));
   const past = history.reduce((record, item) => ({ peak: Math.max(record.peak, item.peak),
     tonnage: Math.max(record.tonnage, item.tonnage) }), current);
   return nextSet.weight > past.peak || current.tonnage + nextSet.weight * nextSet.reps > past.tonnage + 1e-7;
@@ -385,7 +410,7 @@ let audioContext;
 let pendingBeep = 0;
 let importedState;
 let checkInOpen = false;
-let recordBadgeGroup = null;
+let recordBadgeExercise = null;
 let highlightedSet = null;
 const CHARTS = {
   weight: ['Вес тела', 'кг'],
@@ -671,9 +696,12 @@ function setLoad(row) {
 }
 
 function renderHistorySets(rows) {
-  $('#history-list').innerHTML = rows.length ? '<ul class="item-list">' + rows.map(row =>
-    '<li class="item-row"><div><strong>' + GROUP_NAMES.get(row.group) + '</strong><small>' + setLoad(row)
-    + ' · RIR ' + (row.rir === 3 ? '3+' : row.rir) + '</small></div></li>').join('') + '</ul>'
+  $('#history-list').innerHTML = rows.length ? '<ul class="item-list">' + rows.map(row => {
+    const name = exerciseSlot(row.group, row.exercise) === row.group ? '' : row.exercise.trim();
+    return '<li class="item-row"><div><strong class="history-exercise">' + GROUP_NAMES.get(row.group)
+      + (name ? ' · ' + htmlText(name) : '') + '</strong><small>' + setLoad(row) + ' · RIR '
+      + (row.rir === 3 ? '3+' : row.rir) + '</small></div></li>';
+  }).join('') + '</ul>'
     : emptyMessage('Подходов пока нет.');
 }
 
@@ -709,12 +737,53 @@ function trainingGroup(data, preferred = data.active?.draft?.group) {
   return latest?.group ?? groups[0][0];
 }
 
-function currentGroupSets(data, group) {
-  return data.sets.filter(row => row.group === group && row.session === data.active?.id).sort((a, b) => a.at - b.at);
+function exerciseChoices(data, group) {
+  const choices = new Map();
+  const add = name => {
+    const slot = exerciseSlot(group, name);
+    if (slot !== group && !choices.has(slot)) choices.set(slot, name.trim());
+  };
+  for (const name of data.exerciseNames[group] ?? []) add(name);
+  for (const row of data.sets) if (row.group === group) add(row.exercise);
+  return choices;
 }
 
-function previousGroupSets(data, group) {
-  return lastSession(data.sets.filter(row => row.group === group && row.session !== data.active?.id))
+function renderExerciseChips(group, selected) {
+  const rail = $('#training-exercises');
+  if (rail.dataset.group !== group) {
+    for (const chip of rail.querySelectorAll('[data-action="training-exercise"]')) chip.remove();
+    rail.dataset.group = group;
+    rail.scrollLeft = 0;
+  }
+  const chips = new Map([...rail.querySelectorAll('[data-action="training-exercise"]')]
+    .map(chip => [chip.dataset.slot, chip]));
+  const choices = exerciseChoices(state, group);
+  for (const [slot, name] of choices) {
+    let chip = chips.get(slot);
+    if (!chip) {
+      chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'button secondary exercise-chip';
+      chip.dataset.action = 'training-exercise';
+      chip.dataset.slot = slot;
+      chip.append(document.createElement('span'));
+      rail.append(chip);
+    }
+    chip.firstElementChild.textContent = name;
+    chip.title = name;
+    chip.dataset.value = name;
+    chip.setAttribute('aria-pressed', String(slot === selected));
+  }
+  for (const [slot, chip] of chips) if (!choices.has(slot)) chip.remove();
+}
+
+function currentExerciseSets(data, slot) {
+  return data.sets.filter(row => row.session === data.active?.id && exerciseSlot(row.group, row.exercise) === slot)
+    .sort((a, b) => a.at - b.at);
+}
+
+function previousExerciseSets(data, slot) {
+  return lastSession(data.sets.filter(row => row.session !== data.active?.id && exerciseSlot(row.group, row.exercise) === slot))
     .sort((a, b) => a.at - b.at);
 }
 
@@ -729,7 +798,7 @@ function restoreTrainingDraft() {
   const legacy = drafts['set-form'];
   const session = state.active.id;
   const group = trainingGroup(state, legacy?.group);
-  const fallback = { index: currentGroupSets(state, group).length, weight: legacy?.weight, reps: legacy?.reps,
+  const fallback = { index: currentExerciseSets(state, group).length, weight: legacy?.weight, reps: legacy?.reps,
     rir: legacy?.rir };
   const inputs = legacy?.group === group && validSetDraft(fallback) ? { [group]: fallback } : {};
   commit(latest => latest.active?.id === session && !latest.active.draft
@@ -740,34 +809,71 @@ function saveSetDraft(form) {
   const { active } = state;
   if (!active) return;
   const group = form.elements.group.value;
-  const index = currentGroupSets(state, group).length;
+  const slot = exerciseSlot(group, active.draft?.exercises?.[group]);
+  const index = currentExerciseSets(state, slot).length;
   const values = draftValues(form, index);
-  const before = active.draft?.inputs[group];
+  const before = active.draft?.inputs[slot];
   if (before && Object.keys(values).every(key => before[key] === values[key])) return;
   if (!validSetDraft(values) || !GROUP_NAMES.has(group)) return;
   commit(latest => {
+    const draft = latest.active?.draft;
     if (latest.active?.id !== active.id || trainingGroup(latest) !== group ||
-        currentGroupSets(latest, group).length !== index) return null;
-    return { ...latest, active: { ...latest.active, draft: { group,
-      inputs: { ...latest.active.draft?.inputs, [group]: values } } } };
+        exerciseSlot(group, draft?.exercises?.[group]) !== slot ||
+        currentExerciseSets(latest, slot).length !== index) return null;
+    return { ...latest, active: { ...latest.active, draft: { ...draft, group,
+      inputs: { ...draft?.inputs, [slot]: values } } } };
   });
+}
+
+function selectTrainingExercise(value) {
+  if (!state.active) return false;
+  const group = trainingGroup(state);
+  const session = state.active.id;
+  const input = $('#training-exercise');
+  const typed = value.trim().slice(0, MAX_EXERCISE_LENGTH);
+  const slot = exerciseSlot(group, typed);
+  const previous = state.active.draft?.exercises?.[group] ?? '';
+  if (slot === exerciseSlot(group, previous)) {
+    input.value = previous;
+    return true;
+  }
+  if (!commit(latest => {
+    if (latest.active?.id !== session || trainingGroup(latest) !== group) return null;
+    const draft = latest.active.draft;
+    const exercises = { ...draft?.exercises };
+    const knownName = exerciseChoices(latest, group).get(slot);
+    const exerciseNames = slot === group || knownName ? latest.exerciseNames
+      : { ...latest.exerciseNames, [group]: [...(latest.exerciseNames[group] ?? []), typed] };
+    if (slot === group) delete exercises[group];
+    else exercises[group] = knownName ?? typed;
+    return { ...latest, exerciseNames, active: { ...latest.active, draft: {
+      ...draft, group, exercises, inputs: draft?.inputs ?? {},
+    } } };
+  })) return false;
+  input.value = state.active.draft.exercises[group] ?? '';
+  formError($('#set-form'));
+  renderTraining();
+  return true;
 }
 
 function selectTrainingGroup(group) {
   if (!state.active || !visibleGroups(state.profile).some(([key]) => key === group)) return;
+  if (!selectTrainingExercise($('#training-exercise').value)) return;
   const session = state.active.id;
   if (state.active.draft?.group === group || commit(latest => latest.active?.id === session
       && visibleGroups(latest.profile).some(([key]) => key === group)
-      ? { ...latest, active: { ...latest.active, draft: { group, inputs: latest.active.draft?.inputs ?? {} } } } : null)) {
+      ? { ...latest, active: { ...latest.active, draft: { ...latest.active.draft,
+        group, inputs: latest.active.draft?.inputs ?? {} } } } : null)) {
     formError($('#set-form'));
+    $('#training-exercise').value = state.active.draft?.exercises?.[group] ?? '';
     renderTraining();
   }
 }
 
-function updateSetFields(form, group, sets, previous) {
+function updateSetFields(form, group, slot, sets, previous) {
   const { group: groupField, weight, reps, rir } = form.elements;
   groupField.value = group;
-  const saved = state.active.draft?.inputs[group];
+  const saved = state.active.draft?.inputs[slot];
   const reference = previous[sets.length] ?? sets.at(-1);
   const values = saved?.index === sets.length ? saved : {
     weight: reference?.weight ?? '', reps: reference?.reps ?? '', rir: sets.at(-1)?.rir ?? 2,
@@ -781,7 +887,8 @@ function updateSetFields(form, group, sets, previous) {
 function fillPreviousSet(index) {
   if (!state.active) return;
   const form = $('#set-form');
-  const row = previousGroupSets(state, form.elements.group.value)[index];
+  const group = form.elements.group.value;
+  const row = previousExerciseSets(state, exerciseSlot(group, state.active.draft?.exercises?.[group]))[index];
   if (!row) return;
   form.elements.weight.value = row.weight;
   form.elements.reps.value = row.reps;
@@ -800,7 +907,7 @@ function renderWarmUp() {
   const result = $('#warm-up-result');
   if (result.hidden) return;
   const { weight, group } = $('#set-form').elements;
-  const previous = previousGroupSets(state, group.value);
+  const previous = previousExerciseSets(state, exerciseSlot(group.value, state.active?.draft?.exercises?.[group.value]));
   const working = weight.value.trim() ? numeric(weight.value) : previous.length ? metrics(previous).peak : NaN;
   result.innerHTML = numberIn(working, 0, 1000) ? '<ul>' + warmUpSets(working).map(row =>
     '<li><span>' + row.percent + '%</span><strong>' + setLoad(row) + '</strong></li>').join('') + '</ul>'
@@ -815,7 +922,7 @@ function showWarmUp(open) {
 
 function trainingAdvice(previous, sets, goal) {
   if (!previous.length) {
-    return '<h2>Ориентир на тренировку</h2><p>Появится после первой завершённой тренировки этой группы.</p>';
+    return '<h2>Ориентир на тренировку</h2><p>Появится после первой завершённой тренировки с этим упражнением.</p>';
   }
   if (goal === 'lose') {
     const latest = sets.at(-1);
@@ -842,18 +949,26 @@ function renderTraining() {
 
   const groups = visibleGroups(state.profile);
   const group = trainingGroup(state);
+  const exercise = active.draft?.exercises?.[group] ?? '';
+  const slot = exerciseSlot(group, exercise);
   const rows = visibleSets(state);
   renderGroupChips(groups, group, aggregateWeek(rows, day));
-  const previous = previousGroupSets(state, group);
-  const sets = currentGroupSets(state, group);
+  const form = $('#set-form');
+  const input = $('#training-exercise');
+  if ((document.activeElement !== input || form.elements.group.value !== group) && input.value !== exercise) {
+    input.value = exercise;
+  }
+  renderExerciseChips(group, slot);
+  const previous = previousExerciseSets(state, slot);
+  const sets = currentExerciseSets(state, slot);
   $('#training-advice').innerHTML = trainingAdvice(previous, sets, state.profile?.goal);
-  $('#training-plateau').hidden = !hasPlateau(completedGroupSessions(state, group));
-  $('#record-badge').hidden = recordBadgeGroup !== group;
+  $('#training-plateau').hidden = !hasPlateau(completedExerciseSessions(state, slot));
+  $('#record-badge').hidden = recordBadgeExercise !== slot;
   const note = $('#group-note');
-  const savedNote = state.notes[group] ?? '';
+  const savedNote = state.notes[slot] ?? '';
   if (note.value !== savedNote) note.value = savedNote;
 
-  updateSetFields($('#set-form'), group, sets, previous);
+  updateSetFields(form, group, slot, sets, previous);
   $('#saved-sets').innerHTML = sets.map((row, index) =>
     '<tr class="set-done' + (row.id === highlightedSet ? ' is-new' : '') + '"><th scope="row">' + (index + 1)
     + '</th><td>' + previousSetButton(previous[index], index) + '</td><td>' + pretty(row.weight) + '</td><td>' + row.reps
@@ -908,7 +1023,7 @@ function exponentialTrend(points, alpha = .2) {
   });
 }
 
-function chartPoints(metric, sets, group) {
+function chartPoints(metric, sets, group, slot = '') {
   if (metric === 'weight') {
     return exponentialTrend(pointsFrom(new Map(weightByDay(state.weights).map(row => [row.day, row.weight]))));
   }
@@ -917,7 +1032,7 @@ function chartPoints(metric, sets, group) {
     for (const row of state.nutrition) totals.set(row.day, (totals.get(row.day) ?? 0) + row.calories);
   } else {
     for (const row of sets) {
-      if (group && row.group !== group) continue;
+      if ((group && row.group !== group) || (slot && exerciseSlot(row.group, row.exercise) !== slot)) continue;
       const previous = totals.get(row.day) ?? 0;
       totals.set(row.day, metric === 'peak' ? Math.max(previous, row.weight) : previous + row.weight * row.reps);
     }
@@ -1053,7 +1168,25 @@ function renderAnalytics(rows = visibleSets(state)) {
   }
   const choice = drafts.chartGroup;
   select.value = options.some(([group]) => group === choice) ? choice : '';
-  const all = chartPoints(metric, rows, groupField.hidden ? '' : select.value).filter(point => point.day <= day);
+  const group = groupField.hidden ? '' : select.value;
+  const exerciseSelect = $('#chart-exercise');
+  $('#chart-exercise-field').hidden = groupField.hidden;
+  exerciseSelect.disabled = !group;
+  const exercises = [['', 'Все упражнения группы']];
+  if (group) {
+    if (rows.some(row => row.group === group && exerciseSlot(group, row.exercise) === group)) {
+      exercises.push([group, GROUP_NAMES.get(group)]);
+    }
+    exercises.push(...exerciseChoices(state, group));
+  }
+  const currentExercises = JSON.stringify(exercises);
+  if (exerciseSelect.dataset.options !== currentExercises) {
+    exerciseSelect.replaceChildren(...exercises.map(([slot, name]) => new Option(name, slot)));
+    exerciseSelect.dataset.options = currentExercises;
+  }
+  const filter = drafts.chartExercise;
+  exerciseSelect.value = exercises.some(([slot]) => slot === filter) ? filter : '';
+  const all = chartPoints(metric, rows, group, exerciseSelect.value).filter(point => point.day <= day);
   const start = period === 'all' ? all[0]?.day ?? day : shiftDay(day, 1 - Number(period));
   const points = all.filter(point => point.day >= start);
   const delta = seriesDelta(points);
@@ -1383,18 +1516,19 @@ function startTraining() {
 }
 
 function finishTraining() {
+  if (state.active && !selectTrainingExercise($('#training-exercise').value)) return;
   const session = state.active?.id;
   if (!session || !commit(latest => latest.active?.id === session ? { ...latest, active: null } : null)) return;
   pendingBeep = 0;
   showWarmUp(false);
-  recordBadgeGroup = null;
+  recordBadgeExercise = null;
   updateWakeLock();
   show('today', true);
   toast('Тренировка завершена');
 }
 
 function saveSet(form) {
-  if (!state.active) return;
+  if (!state.active || !selectTrainingExercise($('#training-exercise').value)) return;
   const fields = Object.fromEntries(new FormData(form));
   const weight = numeric(fields.weight);
   const reps = numeric(fields.reps);
@@ -1405,18 +1539,24 @@ function saveSet(form) {
     return;
   }
   const session = state.active.id;
+  const exercise = state.active.draft?.exercises?.[fields.group] ?? GROUP_NAMES.get(fields.group);
+  const slot = exerciseSlot(fields.group, exercise);
   const now = Date.now();
-  const row = { ...entry(now), session, group: fields.group, weight, reps, rir };
+  const row = { ...entry(now), session, group: fields.group, exercise, weight, reps, rir };
   let newRecord = false;
   if (!commit(latest => {
     if (latest.active?.id !== session || !visibleGroups(latest.profile).some(([group]) => group === fields.group)) return null;
-    newRecord = beatsGroupRecord(latest, row);
-    const inputs = { ...latest.active.draft?.inputs };
-    delete inputs[row.group];
+    const draft = latest.active.draft;
+    newRecord = beatsExerciseRecord(latest, row);
+    const inputs = { ...draft?.inputs };
+    delete inputs[slot];
+    const exercises = { ...draft?.exercises };
+    if (slot === row.group) delete exercises[row.group];
+    else exercises[row.group] = exercise;
     return { ...latest, sets: [...latest.sets, row], active: { ...latest.active,
-      timerEnd: now + restSeconds(reps) * 1000, draft: { group: row.group, inputs } } };
+      timerEnd: now + restSeconds(reps) * 1000, draft: { group: row.group, exercises, inputs } } };
   })) return;
-  if (newRecord) recordBadgeGroup = fields.group;
+  if (newRecord) recordBadgeExercise = slot;
   pendingBeep = 0;
   highlightedSet = row.id;
   formError(form);
@@ -1586,7 +1726,7 @@ function applyImport(candidate) {
   drafts = {};
   persistDrafts();
   pendingBeep = 0;
-  recordBadgeGroup = null;
+  recordBadgeExercise = null;
   checkInOpen = false;
   calendarOffset = 0;
   for (const form of document.querySelectorAll('main form')) form.reset();
@@ -1679,6 +1819,10 @@ function onClick(event) {
       break;
     }
     case 'training-group': selectTrainingGroup(value); break;
+    case 'training-exercise': selectTrainingExercise(value); break;
+    case 'new-exercise':
+      if (selectTrainingExercise('')) $('#training-exercise').focus();
+      break;
     case 'fill-set': fillPreviousSet(Number(value)); break;
     case 'warm-up': showWarmUp($('#warm-up-result').hidden); break;
     case 'timer-notifications': void requestTimerNotifications(); break;
@@ -1725,7 +1869,7 @@ function onClick(event) {
     case 'delete-set':
       if (commit(latest => latest.active ? { ...latest, sets: latest.sets.filter(row =>
         row.id !== recordId || row.session !== latest.active.id) } : null)) {
-        recordBadgeGroup = null;
+        recordBadgeExercise = null;
         renderTraining();
         toast('Подход удалён');
       }
@@ -1757,6 +1901,11 @@ function onChange(event) {
     void prepareImport(file);
   } else if (field.id === 'chart-group') {
     drafts.chartGroup = field.value;
+    delete drafts.chartExercise;
+    persistDrafts();
+    renderAnalytics();
+  } else if (field.id === 'chart-exercise') {
+    drafts.chartExercise = field.value;
     persistDrafts();
     renderAnalytics();
   } else if (field.id === 'history-date') {
@@ -1823,6 +1972,13 @@ registerWorker();
 document.addEventListener('click', onClick);
 document.addEventListener('change', onChange);
 document.addEventListener('submit', onSubmit);
+$('#training-exercise').addEventListener('blur', ({ target }) => selectTrainingExercise(target.value));
+$('#training-exercise').addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.isComposing) {
+    event.preventDefault();
+    event.target.blur();
+  }
+});
 document.addEventListener('input', ({ target }) => {
   if (target.form?.hasAttribute('data-food-scan')) return;
   if (target.form?.id === 'set-form') {
@@ -1831,8 +1987,9 @@ document.addEventListener('input', ({ target }) => {
   } else if (target.form?.id && target.form.id !== 'quick-weigh-form') saveDraft(target.form);
   if (target.id === 'group-note' && state.active) {
     const group = $('#set-form').elements.group.value;
+    const slot = exerciseSlot(group, state.active.draft?.exercises?.[group]);
     const note = target.value.slice(0, MAX_NOTE_LENGTH);
-    if (GROUP_NAMES.has(group)) commit(latest => ({ ...latest, notes: { ...latest.notes, [group]: note } }));
+    if (GROUP_NAMES.has(group)) commit(latest => ({ ...latest, notes: { ...latest.notes, [slot]: note } }));
   }
 });
 document.addEventListener('pointerdown', () => unlockAudio(true), { passive: true });

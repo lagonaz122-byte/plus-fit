@@ -333,6 +333,13 @@ dialog::backdrop { background: rgb(20 23 34 / .55); }
 .group-chip strong { font-size: .79rem; }
 .group-chip small { font-weight: 650; color: var(--muted); font-variant-numeric: tabular-nums; }
 .group-chip[aria-pressed="true"] { border-color: var(--blue); background: var(--blue-soft); color: var(--blue); }
+.exercise-picker { min-width: 0; padding: 10px 12px 4px; }
+.exercise-picker input { font-size: 16px; }
+.exercise-rail { margin: 4px -2px 0; }
+.exercise-chip { min-width: 44px; max-width: 85%; border-radius: 12px; font-size: .79rem; }
+.exercise-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.exercise-chip[aria-pressed="true"] { border-color: var(--blue); background: var(--blue-soft); color: var(--blue); }
+.history-exercise { overflow-wrap: anywhere; }
 .training-context { display: grid; gap: 8px; }
 .training-advice { display: grid; justify-items: start; gap: 3px; }
 .training-advice strong { font-size: 1.12rem; font-variant-numeric: tabular-nums; }
@@ -395,6 +402,8 @@ body.with-rest-timer .toast { bottom: calc(var(--bottom) + 119px); }
 .analytics-chart[data-metric="tonnage"], #insight-changes[data-metric="tonnage"] { --metric: var(--chart-tonnage); }
 .chart-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 10px 0; }
 .chart-heading select { margin: 0; max-width: 145px; }
+#chart-exercise-field { margin: 0 0 10px; }
+#chart-exercise { margin: 0; }
 .chart-options button {
   flex: 1 1 0; min-width: 44px; min-height: 44px; padding: 2px 3px; border: 0; border-radius: 9px;
   background: transparent; color: var(--muted); font-size: .79rem; font-weight: 650; white-space: nowrap;
