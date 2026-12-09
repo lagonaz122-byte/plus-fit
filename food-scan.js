@@ -18,6 +18,9 @@
   const startCameraButton = $('#start-barcode-camera');
   const video = $('#barcode-video');
   const photoDialog = $('#food-photo-dialog');
+  const foodDialogTitle = $('#food-photo-title');
+  const foodTextForm = $('#food-text-form');
+  const editFoodTextButton = $('#edit-food-text');
   const photoStatus = $('#food-photo-status');
   const photoDetails = $('#food-photo-details');
   const photoForm = $('#food-photo-result');
@@ -33,7 +36,7 @@
 
   let cameraRun = null;
   let barcodeRequest = null;
-  let photoRequest = null;
+  let foodRequest = null;
   let photoIngredients = [];
   let zxingBundle;
   let productCode = null;
@@ -425,11 +428,37 @@
       picker.click();
       return;
     }
+    showMissingFoodKey('photo');
+  }
+
+  function prepareFoodDialog(source, status) {
+    foodDialogTitle.textContent = source === 'photo' ? 'Фото еды' : 'Описать текстом';
+    photoForm.reset();
     photoForm.hidden = true;
+    foodTextForm.hidden = true;
+    photoDetails.textContent = '';
+    photoDetails.hidden = true;
+    formError(photoForm);
     retryPhotoButton.hidden = true;
-    photoStatus.textContent = 'Добавьте бесплатный API-ключ Gemini в настройках профиля.';
-    $('#food-photo-settings').hidden = false;
+    photoForm.before(retryPhotoButton);
+    editFoodTextButton.hidden = true;
+    $('#food-photo-settings').hidden = true;
+    photoStatus.textContent = status;
     if (!photoDialog.open) photoDialog.showModal();
+  }
+
+  function showMissingFoodKey(source) {
+    prepareFoodDialog(source, 'Добавьте бесплатный API-ключ Gemini в настройках профиля.');
+    $('#food-photo-settings').hidden = false;
+  }
+
+  function openFoodText(reset) {
+    if (!readKey()) return showMissingFoodKey('text');
+    if (reset) foodTextForm.reset();
+    prepareFoodDialog('text', '');
+    formError(foodTextForm);
+    foodTextForm.hidden = false;
+    foodTextForm.elements.description.focus();
   }
 
   function parseGemini(response) {
@@ -556,25 +585,32 @@
     return message || 'Сервис вернул ошибку без описания.';
   }
 
-  async function requestFoodEstimate(data, key, controller) {
+  async function requestFoodEstimate(source, data, key, controller) {
     const apiKey = key.trim();
     const query = ':generateContent?key=' + encodeURIComponent(apiKey);
+    const instructions = source === 'photo' ? [
+      'Визуально оцени размер всей видимой съедобной порции на тарелке. Используй тарелку и знакомые предметы как ориентиры, учитывая ракурс и толщину слоя.',
+      'Выдели отдельные видимые ингредиенты. Оцени вес каждого ингредиента в граммах для показанной порции, а также его калорийность в ккал и белок в граммах на 100 г в готовом виде.',
+      'Не включай посуду и несъедобные части. Не учитывай составные продукты и их ингредиенты дважды.',
+    ] : [
+      'Оцени еду по описанию пользователя. Раздели блюдо на отдельные ингредиенты и сохрани явно указанные количества.',
+      'Если количество не указано, оцени вес обычной порции. Учитывай, указан ли вес сырого или готового продукта.',
+      'Оцени калорийность и белок на 100 г для каждого ингредиента. Не учитывай ингредиенты дважды.',
+    ];
+    const parts = source === 'photo'
+      ? [{ text: 'Оцени порцию на этом фото.' }, { inlineData: { mimeType: 'image/jpeg', data } }]
+      : [{ text: data }];
     const options = {
       method: 'POST',
       redirect: 'error',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: [
-          'Визуально оцени размер всей видимой съедобной порции на тарелке. Используй тарелку и знакомые предметы как ориентиры, учитывая ракурс и толщину слоя.',
-          'Выдели отдельные видимые ингредиенты. Оцени вес каждого ингредиента в граммах для показанной порции, а также его калорийность в ккал и белок в граммах на 100 г в готовом виде.',
-          'Не включай посуду и несъедобные части. Не учитывай составные продукты и их ингредиенты дважды.',
+          ...instructions,
           'Верни только JSON: {"name":"Общее название блюда на русском","items":[{"name":"Название ингредиента","grams":число,"kcalPer100g":число,"proteinPer100g":число}]}.',
           'Не добавляй Markdown или текст за пределами JSON.',
         ].join(' ') }] },
-        contents: [{ role: 'user', parts: [
-          { text: 'Оцени порцию на этом фото.' },
-          { inlineData: { mimeType: 'image/jpeg', data } },
-        ] }],
+        contents: [{ role: 'user', parts }],
         generationConfig: { responseMimeType: 'application/json' },
       }),
     };
@@ -594,63 +630,53 @@
     throw new Error(errors.join('\n'));
   }
 
-  async function analyzePhoto(file) {
+  async function analyzeFood(source, input) {
     const key = readKey();
-    if (!file) return;
-    if (!key) return choosePhoto();
+    if (!key) return showMissingFoodKey(source);
 
-    photoRequest?.abort();
+    foodRequest?.abort();
     const request = new AbortController();
-    photoRequest = request;
-    photoForm.reset();
-    photoForm.hidden = true;
-    photoDetails.textContent = '';
-    photoDetails.hidden = true;
-    formError(photoForm);
-    retryPhotoButton.hidden = true;
-    photoForm.before(retryPhotoButton);
-    $('#food-photo-settings').hidden = true;
-    photoStatus.textContent = 'Обработка фото...';
-    if (!photoDialog.open) photoDialog.showModal();
-    let data;
+    foodRequest = request;
+    const estimating = 'Gemini оценивает порцию…';
+    prepareFoodDialog(source, source === 'photo' ? 'Обработка фото...' : estimating);
     try {
-      const image = await loadImageElement(file);
-      if (photoRequest !== request || !photoDialog.open) return;
-      data = encodeImageJpeg(image, 800, .7, '#fff').slice(JPEG_DATA_PREFIX.length);
-    } catch {
-      if (photoRequest !== request) return;
-      photoRequest = null;
-      photoStatus.textContent = 'Не удалось открыть фото. Попробуйте другое изображение, например JPEG или PNG.';
-      retryPhotoButton.hidden = false;
-      return;
-    }
-    if (photoRequest !== request || !photoDialog.open) return;
-    photoStatus.textContent = 'Gemini оценивает порцию…';
-    try {
-      const food = await requestFoodEstimate(data, key, request);
-      if (photoRequest !== request || !photoDialog.open) return;
+      let data = input;
+      if (source === 'photo') {
+        try {
+          const image = await loadImageElement(input);
+          if (foodRequest !== request || !photoDialog.open) return;
+          data = encodeImageJpeg(image, 800, .7, '#fff').slice(JPEG_DATA_PREFIX.length);
+        } catch {
+          throw new Error('Не удалось открыть фото. Попробуйте другое изображение, например JPEG или PNG.');
+        }
+        photoStatus.textContent = estimating;
+      }
+      const food = await requestFoodEstimate(source, data, key, request);
+      if (foodRequest !== request || !photoDialog.open) return;
       photoForm.elements.name.value = food.name;
       photoIngredients = food.items;
       renderPhotoIngredients();
       photoDetails.textContent = food.details;
       photoDetails.hidden = !food.details;
       photoStatus.textContent = 'Проверьте порции перед записью.';
-      photoReviewBody.append(retryPhotoButton);
+      if (source === 'photo') photoReviewBody.append(retryPhotoButton);
+      editFoodTextButton.hidden = source !== 'text';
       photoForm.hidden = false;
     } catch (error) {
-      if (photoRequest !== request || !photoDialog.open) return;
+      if (foodRequest !== request || !photoDialog.open) return;
       photoStatus.textContent = error.message;
+      foodTextForm.hidden = source !== 'text';
     } finally {
-      if (photoRequest === request) {
-        photoRequest = null;
-        retryPhotoButton.hidden = false;
+      if (foodRequest === request) {
+        foodRequest = null;
+        retryPhotoButton.hidden = source !== 'photo';
       }
     }
   }
 
   function closePhoto() {
-    photoRequest?.abort();
-    photoRequest = null;
+    foodRequest?.abort();
+    foodRequest = null;
     photoIngredients = [];
     if (photoDialog.open) photoDialog.close();
   }
@@ -685,6 +711,8 @@
   barcodeForm.addEventListener('input', updatePortion);
 
   $('#open-food-photo').addEventListener('click', choosePhoto);
+  $('#open-food-text').addEventListener('click', () => openFoodText(true));
+  editFoodTextButton.addEventListener('click', () => openFoodText(false));
   retryPhotoButton.addEventListener('click', choosePhoto);
   $('#close-food-photo').addEventListener('click', closePhoto);
   photoDialog.addEventListener('cancel', closePhoto);
@@ -696,8 +724,16 @@
     show('profile', true);
     keyInput.focus();
   });
-  bindImagePicker(photoFile, analyzePhoto);
-  bindImagePicker(retryPhotoFile, analyzePhoto);
+  bindImagePicker(photoFile, file => analyzeFood('photo', file));
+  bindImagePicker(retryPhotoFile, file => analyzeFood('photo', file));
+  submitForm(foodTextForm, () => {
+    const description = foodTextForm.elements.description.value.trim();
+    if (!description || description.length > 1000) {
+      formError(foodTextForm, 'Введите описание еды длиной до 1 000 символов.');
+      return;
+    }
+    void analyzeFood('text', description);
+  });
   photoIngredientList.addEventListener('input', editPhotoIngredient);
   photoIngredientList.addEventListener('click', changePhotoIngredient);
   $('#photo-ingredient-add').addEventListener('click', () => {
@@ -730,8 +766,8 @@
   window.addEventListener('pagehide', () => {
     stopCamera();
     stopBarcodeRequest();
-    photoRequest?.abort();
-    photoRequest = null;
+    foodRequest?.abort();
+    foodRequest = null;
     hideKey();
   });
 })();

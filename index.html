@@ -33,6 +33,7 @@
     <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M5 14v5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5"/></symbol>
     <symbol id="i-barcode" viewBox="0 0 24 24"><path d="M8 3H4a1 1 0 0 0-1 1v4m13-5h4a1 1 0 0 1 1 1v4M3 16v4a1 1 0 0 0 1 1h4m13-5v4a1 1 0 0 1-1 1h-4M7 8v8m3-8v8m4-8v8m3-8v8"/></symbol>
     <symbol id="i-camera" viewBox="0 0 24 24"><path d="M3 8a2 2 0 0 1 2-2h3l2-2h4l2 2h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+    <symbol id="i-note" viewBox="0 0 24 24"><path d="M6 3.5h12a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2zM8 8h8M8 12h8m-8 4h5"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
   </svg>
 
@@ -126,8 +127,9 @@
           <article class="card roomy nutrition-card" aria-labelledby="nutrition-title">
             <h2 id="nutrition-title" tabindex="-1">Питание</h2>
             <div class="food-scan-actions">
-              <button type="button" class="button secondary" id="open-barcode"><svg class="icon" aria-hidden="true"><use href="#i-barcode"></use></svg>Штрих-код</button>
-              <button type="button" class="button secondary" id="open-food-photo"><svg class="icon" aria-hidden="true"><use href="#i-camera"></use></svg>Фото еды</button>
+              <button type="button" class="button secondary" id="open-barcode"><svg class="icon" aria-hidden="true"><use href="#i-barcode"></use></svg><span>Штрих-код</span></button>
+              <button type="button" class="button secondary" id="open-food-photo"><svg class="icon" aria-hidden="true"><use href="#i-camera"></use></svg><span>Фото еды</span></button>
+              <button type="button" class="button secondary" id="open-food-text"><svg class="icon" aria-hidden="true"><use href="#i-note"></use></svg><span>Описать текстом</span></button>
             </div>
             <button type="button" id="nutrition-goals" class="button secondary wide" data-action="nutrition-goals" hidden>Рассчитать цели по питанию</button>
             <section class="presets" aria-labelledby="presets-title">
@@ -184,6 +186,26 @@
               <button type="submit" class="button secondary wide">Записать шаги</button>
             </form>
           </article>
+          <article class="card roomy" aria-labelledby="cardio-title">
+            <h2 id="cardio-title">Кардио / Активность</h2>
+            <form id="cardio-form" class="compact-form" novalidate>
+              <label>Вид активности<select name="type">
+                <option value="run">Бег</option>
+                <option value="bike">Велосипед</option>
+                <option value="martial">Единоборства</option>
+                <option value="walk">Ходьба</option>
+                <option value="other">Другое</option>
+              </select></label>
+              <div class="field-grid">
+                <label>Длительность, мин<input name="minutes" inputmode="numeric" placeholder="30" required></label>
+                <label>Расход, ккал<input name="calories" inputmode="numeric" placeholder="По весу"></label>
+              </div>
+              <p id="cardio-estimate-hint" class="subtle"></p>
+              <p class="form-error" role="alert" hidden></p>
+              <button type="submit" class="button secondary wide">Записать активность</button>
+            </form>
+            <div id="cardio-list"></div>
+          </article>
         </div>
       </section>
 
@@ -198,12 +220,16 @@
         <div id="training-active" class="screen-stack" hidden>
           <div id="training-groups" class="chip-rail group-rail" role="group" aria-label="Мышечные группы"></div>
           <article class="card session-plan" aria-labelledby="session-plan-title">
-            <h2 id="session-plan-title">План на сегодня по группе</h2>
+            <div class="session-plan-heading">
+              <h2 id="session-plan-title">План на сегодня по группе</h2>
+              <label class="short-workout-pill"><input type="checkbox" id="short-workout"><span>Мало времени (−40%)</span></label>
+            </div>
             <div class="session-plan-summary">
               <strong id="session-plan-count" aria-live="polite"></strong>
               <span id="session-plan-week" class="subtle"></span>
             </div>
             <progress id="session-plan-meter" class="meter" aria-labelledby="session-plan-count"></progress>
+            <p id="short-workout-hint" class="subtle" hidden>Экспресс-режим: сокращённый объём для поддержания стимула при нехватке времени</p>
             <p id="session-plan-met" class="subtle" hidden>Недельная норма выполнена — сегодня можно без объёма или 2–3 поддерживающих подхода</p>
             <p id="session-plan-tip" class="session-plan-tip" hidden>8+ подходов за одну тренировку: дальнейший объём даёт минимум стимула (junk volume)</p>
           </article>
@@ -320,6 +346,7 @@
             </div>
             <div id="calendar-grid" class="calendar-grid" role="group" aria-label="Дни месяца"></div>
             <p class="calendar-legend"><span></span> День тренировки</p>
+            <p class="calendar-legend cardio-legend"><span></span> Кардио / Активность</p>
           </article>
           <article class="card roomy coaching-card" aria-labelledby="check-in-title">
             <h2 id="check-in-title">Проверка прогресса недели</h2>
@@ -382,12 +409,12 @@
               <button type="button" class="button secondary wide" data-action="reset-adjustment">Сбросить адаптацию</button>
             </div>
             <form id="gemini-key-form" class="compact-form" data-food-scan autocomplete="off">
-              <label for="gemini-key">API-ключ Gemini (для фото-скана еды)</label>
+              <label for="gemini-key">API-ключ Gemini (для оценки еды)</label>
               <div class="gemini-key-field">
                 <input id="gemini-key" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="gemini-key-help">
                 <button type="button" id="gemini-key-toggle" class="button secondary" aria-controls="gemini-key">Показать</button>
               </div>
-              <p id="gemini-key-help" class="subtle">Ключ хранится в этом браузере. Для оценки выбранное фото отправляется в Gemini.</p>
+              <p id="gemini-key-help" class="subtle">Ключ хранится в этом браузере. Для оценки Gemini получает выбранное фото или введённое описание.</p>
               <button type="submit" class="button secondary wide">Сохранить ключ</button>
               <p id="gemini-key-status" class="subtle" role="status"></p>
             </form>
@@ -420,6 +447,26 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <input type="file" id="import-file" accept=".json,application/json" hidden>
+  <dialog id="workout-recap" class="recap-dialog" aria-labelledby="recap-title">
+    <header class="recap-heading">
+      <span class="section-icon training"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg></span>
+      <h2 id="recap-title">Тренировка завершена!</h2>
+    </header>
+    <dl id="recap-stats" class="recap-stats"></dl>
+    <section id="recap-records-section" aria-labelledby="recap-records-title">
+      <h3 id="recap-records-title">Личные рекорды</h3>
+      <ul id="recap-records" class="recap-list"></ul>
+    </section>
+    <section id="recap-week-section" aria-labelledby="recap-week-title">
+      <h3 id="recap-week-title">За неделю</h3>
+      <ul id="recap-week" class="recap-list"></ul>
+    </section>
+    <p id="recap-copy-feedback" class="recap-copy-feedback" role="status"></p>
+    <form method="dialog" class="recap-actions">
+      <button type="button" class="button secondary" data-action="copy-recap">Скопировать отчёт</button>
+      <button type="submit" class="button primary" autofocus>Готово</button>
+    </form>
+  </dialog>
   <dialog id="import-confirm" aria-labelledby="import-title">
     <form method="dialog">
       <h2 id="import-title">Восстановить данные?</h2>
@@ -472,17 +519,23 @@
   </dialog>
   <input type="file" id="food-photo-file" class="photo-file-input" accept="image/*" tabindex="-1" aria-label="Выбрать фото еды">
   <dialog id="food-photo-dialog" class="scan-dialog" aria-labelledby="food-photo-title">
-    <div class="scan-heading"><h2 id="food-photo-title">Фото еды</h2><button type="button" class="button quiet square" id="close-food-photo" aria-label="Закрыть фото-скан"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button></div>
+    <div class="scan-heading"><h2 id="food-photo-title">Фото еды</h2><button type="button" class="button quiet square" id="close-food-photo" aria-label="Закрыть оценку еды"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button></div>
     <input type="file" id="retry-food-photo-file" class="photo-file-input" accept="image/*" tabindex="-1" aria-label="Выбрать другое фото еды">
     <p id="food-photo-status" class="subtle" role="status"></p>
     <button type="button" id="food-photo-settings" class="button secondary wide" hidden>Открыть настройки ключа</button>
     <button type="button" id="retry-food-photo" class="button secondary wide" hidden>Выбрать другое фото</button>
+    <form id="food-text-form" class="compact-form food-text-form" data-food-scan novalidate hidden>
+      <label>Состав и порции<textarea name="description" rows="3" maxlength="1000" required placeholder="Например: 200 г варёной гречки, 150 г куриной грудки и 10 г масла"></textarea></label>
+      <p class="form-error" role="alert" hidden></p>
+      <button type="submit" class="button primary wide">Оценить</button>
+    </form>
     <form id="food-photo-result" class="scan-result photo-review" data-food-scan novalidate hidden>
       <div class="photo-review-body">
         <label>Название<input name="name" maxlength="80" required></label>
         <p id="food-photo-details" class="subtle" hidden></p>
         <ul id="photo-ingredients" class="photo-ingredients" aria-label="Ингредиенты" tabindex="0"></ul>
         <button type="button" class="button secondary wide" id="photo-ingredient-add"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>Добавить продукт</button>
+        <button type="button" id="edit-food-text" class="button quiet wide" hidden>Изменить описание</button>
       </div>
       <div class="photo-review-footer">
         <div class="field-grid">

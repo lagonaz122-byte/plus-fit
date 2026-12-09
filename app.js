@@ -33,6 +33,16 @@ const DEFAULT_STEP_GOAL = 8000;
 const MAX_STEPS = 999999;
 const MAX_NOTE_LENGTH = 1000;
 const MAX_SET_INPUT_LENGTH = 24;
+const MAX_CARDIO_MINUTES = 1440;
+const MAX_CARDIO_CALORIES = 100000;
+// Справочные MET из Adult Compendium 2024: 12020, 01019, 15425, 17190, 02064.
+const CARDIO_TYPES = {
+  run: { name: 'Бег', met: 7.5 },
+  bike: { name: 'Велосипед', met: 5.8 },
+  martial: { name: 'Единоборства', met: 5.3 },
+  walk: { name: 'Ходьба', met: 3.8 },
+  other: { name: 'Другое', met: 3.8 },
+};
 const REST_SOUND_WINDOW = 15000;
 const WEEKLY_VOLUME = {
   base: { low: 10, high: 14, target: 12 },
@@ -46,7 +56,7 @@ const WEEKLY_VOLUME = {
 function emptyState() {
   return { version: 1, profile: null, nutrition: [], sets: [], weights: [], active: null,
     settings: { theme: 'dark', sound: true, stepGoal: DEFAULT_STEP_GOAL },
-    lastCheckIn: null, notes: {}, exerciseNames: {}, repRanges: {}, presets: [], steps: {}, barcodeProducts: {} };
+    lastCheckIn: null, notes: {}, exerciseNames: {}, repRanges: {}, presets: [], steps: {}, cardio: [], barcodeProducts: {} };
 }
 
 function localDay(value = Date.now()) {
@@ -177,6 +187,12 @@ function validTrainingDraft(draft) {
       GROUP_NAMES.has(group) && validExerciseName(name)));
 }
 
+function validCardio(row) {
+  return typeof row.type === 'string' && Object.hasOwn(CARDIO_TYPES, row.type)
+    && numberIn(row.minutes, 1, MAX_CARDIO_MINUTES, true)
+    && (row.calories === null || numberIn(row.calories, 0, MAX_CARDIO_CALORIES, true));
+}
+
 function validState(data) {
   if (!data || data.version !== 1 || (data.profile !== null && !validProfile(data.profile))) return false;
   const { nutrition, sets, weights, active, settings } = data;
@@ -194,6 +210,7 @@ function validState(data) {
     && (!Object.hasOwn(data, 'presets') || validEntries(data.presets, row => validFood(row) && validFoodName(row.name)))
     && (!Object.hasOwn(data, 'barcodeProducts') || validMap(data.barcodeProducts, (code, product) =>
       validBarcodeCode(code) && validBarcodeProduct(product)))
+    && (!Object.hasOwn(data, 'cardio') || validEntries(data.cardio, validCardio))
     && validEntries(nutrition, row => validFood(row) && (!Object.hasOwn(row, 'name') || validFoodName(row.name)))
     && validEntries(sets, row => validId(row.session) && GROUP_NAMES.has(row.group)
       && numberIn(row.weight, 0, 1000) && numberIn(row.reps, 1, 200, true) && numberIn(row.rir, 0, 3, true)
@@ -202,6 +219,7 @@ function validState(data) {
     && validEntries(weights, row => numberIn(row.weight, 25, 400))
     && (active === null || (active && validId(active.id) && validTimestamp(active.startedAt)
       && (active.timerEnd === null || validTimestamp(active.timerEnd))
+      && (!Object.hasOwn(active, 'shortWorkout') || typeof active.shortWorkout === 'boolean')
       && (!Object.hasOwn(active, 'draft') || validTrainingDraft(active.draft))));
 }
 
@@ -286,9 +304,10 @@ function workoutVolume(rows, day, session) {
   return { before, current, weekly };
 }
 
-function sessionSetTarget(weeklyTarget, completedBeforeCurrentSession, priority) {
+function sessionSetTarget(weeklyTarget, completedBeforeCurrentSession, priority, shortWorkout = false) {
   const remainingWeekly = Math.max(0, weeklyTarget - completedBeforeCurrentSession);
-  return Math.min(remainingWeekly, priority ? 7 : 6);
+  const target = Math.min(remainingWeekly, priority ? 7 : 6);
+  return shortWorkout && target > 0 ? Math.max(2, Math.round(target * .6)) : target;
 }
 
 function countStreak(days, day) {
@@ -354,9 +373,50 @@ function beatsExerciseRecord(data, nextSet) {
   const history = completedExerciseSessions(data, slot);
   if (!history.length) return false;
   const current = metrics(currentExerciseSets(data, slot).filter(row => !row.warmup));
-  const past = history.reduce((record, item) => ({ peak: Math.max(record.peak, item.peak),
-    tonnage: Math.max(record.tonnage, item.tonnage) }), current);
+  const past = recordValues(history, current);
   return nextSet.weight > past.peak || current.tonnage + nextSet.weight * nextSet.reps > past.tonnage + 1e-7;
+}
+
+function recordValues(history, initial = { peak: 0, tonnage: 0 }) {
+  return history.reduce((record, item) => ({ peak: Math.max(record.peak, item.peak),
+    tonnage: Math.max(record.tonnage, item.tonnage) }), initial);
+}
+
+function buildWorkoutRecap(data, now) {
+  const { active, sets } = data;
+  const current = sets.filter(row => row.session === active.id && !row.warmup);
+  const duration = now - active.startedAt;
+  const elapsed = active.startedAt > 0 && duration >= 0 && duration < 4 * HOUR ? Math.floor(duration / 60000) : null;
+  const cutoff = active.startedAt > 0 && active.startedAt <= now ? active.startedAt : now;
+  const previous = lastSession(sets.filter(row => row.session !== active.id && row.at <= cutoff));
+  const tonnage = metrics(current).tonnage;
+  const delta = previous.length ? Math.round((tonnage - metrics(previous.filter(row => !row.warmup)).tonnage) * 100) / 100 : null;
+  const logged = new Map();
+  for (const row of current) {
+    const slot = exerciseSlot(row.group, row.exercise);
+    if (!logged.has(slot)) logged.set(slot, []);
+    logged.get(slot).push(row);
+  }
+  const records = [];
+  for (const [slot, rows] of logged) {
+    const history = completedExerciseSessions(data, slot);
+    if (!history.length) continue;
+    const past = recordValues(history);
+    const result = metrics(rows);
+    const achievements = [];
+    if (result.peak > past.peak) achievements.push('вес ' + pretty(result.peak) + ' кг');
+    if (result.tonnage > past.tonnage + 1e-7) achievements.push('объём ' + pretty(result.tonnage) + ' кг');
+    if (achievements.length) {
+      const { group, exercise } = rows[0];
+      const name = GROUP_NAMES.get(group) + (slot === group ? '' : ' · ' + exercise.trim());
+      records.push(name + ' — ' + achievements.join(', '));
+    }
+  }
+  const weekly = aggregateWeek(sets, localDay(now));
+  const trained = new Set(current.map(row => row.group));
+  const groups = GROUPS.filter(([group]) => trained.has(group)).map(([group, name]) =>
+    name + ' — ' + (weekly.get(group) ?? 0) + ' / ' + volumeGoal(data.profile, group).target + ' подх.');
+  return { elapsed, workingSets: current.length, tonnage, delta, records, groups };
 }
 
 function weightByDay(weights) {
@@ -472,6 +532,7 @@ let checkInOpen = false;
 let recordBadgeExercise = null;
 let backgroundRequest = 0;
 let highlightedSet = null;
+let workoutRecap;
 const CHARTS = {
   weight: ['Вес тела', 'кг'],
   tonnage: ['Силовой тоннаж', 'кг'],
@@ -857,6 +918,38 @@ function renderSteps() {
   setChecklist('steps', count >= goal);
 }
 
+function latestWeighIn(data) {
+  return data.weights.reduce((latest, row) => !latest || row.at >= latest.at ? row : latest, null);
+}
+
+function cardioWeight(data) {
+  return latestWeighIn(data)?.weight ?? data.profile?.weight ?? null;
+}
+
+function estimateCardioCalories(data, type, minutes) {
+  const weight = cardioWeight(data);
+  return weight && Object.hasOwn(CARDIO_TYPES, type) && numberIn(minutes, 1, MAX_CARDIO_MINUTES, true)
+    ? Math.round(CARDIO_TYPES[type].met * weight * minutes / 60) : null;
+}
+
+function updateCardioEstimate(form) {
+  const { type, minutes, calories } = form.elements;
+  calories.value = estimateCardioCalories(state, type.value, numeric(minutes.value)) ?? '';
+}
+
+function renderCardio() {
+  const weight = cardioWeight(state);
+  $('#cardio-estimate-hint').textContent = weight
+    ? 'Оценка по весу ' + pretty(weight) + ' кг. Калории можно поправить.'
+    : 'Для оценки добавьте взвешивание или укажите калории вручную.';
+  const rows = state.cardio.filter(row => row.day === day).sort((a, b) => b.at - a.at);
+  $('#cardio-list').innerHTML = rows.length ? '<ul class="item-list">' + rows.map(row =>
+    '<li class="item-row"><div><strong>' + CARDIO_TYPES[row.type].name + '</strong><small>' + row.minutes + ' мин'
+    + (row.calories === null ? '' : ' · ' + pretty(row.calories) + ' ккал')
+    + '</small></div><button type="button" class="button quiet square" data-action="delete-cardio" data-id="'
+    + row.id + '" aria-label="Удалить запись о кардио">' + icon('trash') + '</button></li>').join('') + '</ul>' : '';
+}
+
 function renderToday() {
   const rows = visibleSets(state);
   $('#start-label').textContent = state.active ? 'Продолжить тренировку' : 'Начать тренировку';
@@ -911,6 +1004,7 @@ function renderToday() {
     + '</div><span class="badge ' + row.style + '">' + row.label + '</span></li>').join('') + '</ul>';
   renderPresets();
   renderSteps();
+  renderCardio();
 }
 
 function setLoad(row) {
@@ -949,7 +1043,8 @@ function renderGroupChips(groups, selected, weekly) {
 function renderSessionPlan(group, volume) {
   const { target: weeklyTarget, priority } = volumeGoal(state.profile, group);
   const completed = volume.current.get(group) ?? 0;
-  const target = sessionSetTarget(weeklyTarget, volume.before.get(group) ?? 0, priority);
+  const shortWorkout = state.active.shortWorkout === true;
+  const target = sessionSetTarget(weeklyTarget, volume.before.get(group) ?? 0, priority, shortWorkout);
   const weeklyCount = volume.weekly.get(group) ?? 0;
   const label = $('#session-plan-count');
   const summary = 'Сегодня: ' + completed + ' / ' + target + ' подх.';
@@ -958,6 +1053,8 @@ function renderSessionPlan(group, volume) {
   const meter = $('#session-plan-meter');
   setMeter(meter, target ? completed : 1, target || 1);
   meter.classList.toggle('is-complete', completed >= target);
+  $('#short-workout').checked = shortWorkout;
+  $('#short-workout-hint').hidden = !shortWorkout;
   $('#session-plan-met').hidden = target > 0;
   $('#session-plan-tip').hidden = completed <= 8;
 }
@@ -1249,7 +1346,7 @@ function renderTimer(seconds = timeLeft(state.active?.timerEnd ?? null)) {
   if ($('#timer-value').textContent !== text) $('#timer-value').textContent = text;
 }
 
-function renderCalendar(days) {
+function renderCalendar(days, cardioDays) {
   const now = dateFromDay(day);
   const date = new Date(now.getFullYear(), now.getMonth() + calendarOffset, 1, 12);
   $('#calendar-month').textContent = dateLabel.format(date);
@@ -1262,10 +1359,11 @@ function renderCalendar(days) {
   while (date.getMonth() === thisMonth) {
     const key = localDay(date);
     const active = days.has(key);
-    cells += '<time class="calendar-day' + (active ? ' active' : '') + (key === day ? ' current' : '')
+    const cardio = cardioDays.has(key);
+    cells += '<time class="calendar-day' + (active ? ' active' : '') + (cardio ? ' has-cardio' : '') + (key === day ? ' current' : '')
       + '" datetime="' + key + '"' + (key === day ? ' aria-current="date"' : '') + '><span aria-hidden="true">'
       + date.getDate() + '</span><span class="visually-hidden">' + accessibilityDay.format(date)
-      + (active ? ', была тренировка' : '') + '</span></time>';
+      + (active ? ', была тренировка' : '') + (cardio ? ', была кардиоактивность' : '') + '</span></time>';
     date.setDate(date.getDate() + 1);
   }
   $('#calendar-grid').innerHTML = cells;
@@ -1530,7 +1628,7 @@ function renderProgress() {
   const streak = countStreak(days, day);
   const start = weekStart(day);
   $('#progress-summary').textContent = 'Серия: ' + streak + ' дн. · Неделя с ' + shortDay.format(dateFromDay(start));
-  renderCalendar(days);
+  renderCalendar(days, new Set(state.cardio.map(row => row.day)));
   renderHistory(rows, days);
   renderCheckIn();
   renderComposition();
@@ -1747,6 +1845,23 @@ function saveWeighIn(form) {
   toast('Вес записан');
 }
 
+function saveCardio(form) {
+  const { type, minutes, calories } = form.elements;
+  const duration = numeric(minutes.value);
+  const row = { ...entry(Date.now()), type: type.value, minutes: duration,
+    calories: calories.value.trim() ? numeric(calories.value) : estimateCardioCalories(state, type.value, duration) };
+  if (!validCardio(row)) {
+    formError(form, 'Укажите вид активности, длительность от 1 до 1 440 мин и целое число калорий.');
+    return;
+  }
+  if (!commit(latest => ({ ...latest, cardio: [...latest.cardio, row] }))) return;
+  form.reset();
+  clearDraft(form);
+  syncDay();
+  renderCardio();
+  toast('Активность записана');
+}
+
 function openQuickWeigh() {
   const dialog = $('#quick-weigh');
   if (typeof dialog.showModal !== 'function') {
@@ -1755,7 +1870,7 @@ function openQuickWeigh() {
     return;
   }
   const form = $('#quick-weigh-form');
-  const latest = state.weights.reduce((recent, row) => !recent || row.at >= recent.at ? row : recent, null);
+  const latest = latestWeighIn(state);
   form.elements.weight.value = latest?.weight ?? state.profile?.weight ?? '';
   formError(form);
   if (!dialog.open) dialog.showModal();
@@ -1784,16 +1899,67 @@ function startTraining() {
   updateWakeLock();
 }
 
+function recapStats(recap) {
+  const stats = [
+    ['Рабочие подходы', pretty(recap.workingSets)],
+    ['Общий объём', pretty(recap.tonnage) + ' кг'],
+    ['К прошлой тренировке', recap.delta === null ? '—' : signed(recap.delta) + ' кг'],
+  ];
+  if (recap.elapsed !== null) stats.unshift(['Длительность', recap.elapsed ? recap.elapsed + ' мин' : 'Меньше минуты']);
+  return stats;
+}
+
+function showWorkoutRecap(recap) {
+  workoutRecap = recap;
+  $('#recap-stats').innerHTML = recapStats(recap).map(([label, amount]) =>
+    '<div><dt>' + label + '</dt><dd>' + amount + '</dd></div>').join('');
+  for (const [section, entries] of [['records', recap.records], ['week', recap.groups]]) {
+    $('#recap-' + section + '-section').hidden = !entries.length;
+    $('#recap-' + section).innerHTML = entries.map(value => '<li>' + htmlText(value) + '</li>').join('');
+  }
+  $('#recap-copy-feedback').textContent = '';
+  $('#workout-recap').showModal();
+}
+
+async function copyWorkoutRecap() {
+  const recap = workoutRecap;
+  if (!recap) return;
+  const lines = ['Тренировка завершена!', ...recapStats(recap).map(([name, value]) => name + ' — ' + value)];
+  if (recap.records.length) lines.push('', 'Личные рекорды', ...recap.records);
+  if (recap.groups.length) lines.push('', 'За неделю', ...recap.groups);
+  let feedback;
+  try {
+    await navigator.clipboard.writeText(lines.join('\n'));
+    feedback = 'Отчёт скопирован';
+  } catch {
+    feedback = 'Не удалось скопировать отчёт. Можно выделить текст в окне.';
+  }
+  if (workoutRecap === recap && $('#workout-recap').open) $('#recap-copy-feedback').textContent = feedback;
+}
+
 function finishTraining() {
   if (state.active && !selectTrainingExercise($('#training-exercise').value)) return;
   const session = state.active?.id;
-  if (!session || !commit(latest => latest.active?.id === session ? { ...latest, active: null } : null)) return;
+  let recap;
+  if (!session || !commit(latest => {
+    if (latest.active?.id !== session) return null;
+    recap = buildWorkoutRecap(latest, Date.now());
+    return { ...latest, active: null };
+  })) return;
   pendingBeep = 0;
   showWarmUp(false);
   recordBadgeExercise = null;
   updateWakeLock();
   show('today', true);
-  toast('Тренировка завершена');
+  showWorkoutRecap(recap);
+}
+
+function setShortWorkout(enabled) {
+  const session = state.active?.id;
+  if (!session) return;
+  commit(latest => latest.active?.id === session
+    ? { ...latest, active: { ...latest.active, shortWorkout: enabled } } : null);
+  renderTraining();
 }
 
 function saveRepRange(range) {
@@ -2095,6 +2261,7 @@ function onClick(event) {
   switch (action) {
     case 'start': startTraining(); break;
     case 'finish': finishTraining(); break;
+    case 'copy-recap': void copyWorkoutRecap(); break;
     case 'go-weigh': openQuickWeigh(); break;
     case 'close-weigh': $('#quick-weigh').close(); break;
     case 'go-food':
@@ -2154,6 +2321,12 @@ function onClick(event) {
         toast('Запись удалена');
       }
       break;
+    case 'delete-cardio':
+      if (commit(latest => ({ ...latest, cardio: latest.cardio.filter(row => row.id !== recordId) }))) {
+        renderCardio();
+        toast('Запись об активности удалена');
+      }
+      break;
     case 'delete-set':
       if (commit(latest => latest.active ? { ...latest, sets: latest.sets.filter(row =>
         row.id !== recordId || row.session !== latest.active.id) } : null)) {
@@ -2200,6 +2373,11 @@ function onChange(event) {
     renderHistorySets(visibleSets(state).filter(row => row.day === field.value).sort((a, b) => b.at - a.at));
   } else if (field.id === 'rep-range') {
     saveRepRange(field.value);
+  } else if (field.id === 'short-workout') {
+    setShortWorkout(field.checked);
+  } else if (field.form?.id === 'cardio-form' && field.name === 'type') {
+    updateCardioEstimate(field.form);
+    saveDraft(field.form);
   } else if (field.form?.id === 'set-form') {
     saveSetDraft(field.form);
   } else if (field.form?.id === 'profile-data' && (field.name === 'focus' || field.dataset.priority)) {
@@ -2230,6 +2408,7 @@ function onSubmit(event) {
   else if (form.id === 'set-form') saveSet(form);
   else if (form.id === 'preset-form') savePreset(form);
   else if (form.id === 'steps-form') submitSteps(form);
+  else if (form.id === 'cardio-form') saveCardio(form);
   else if (form.id === 'step-goal-form') saveStepGoal(form);
   else if (form.id === 'weigh-in-form' || form.id === 'quick-weigh-form') saveWeighIn(form);
 }
@@ -2256,7 +2435,7 @@ restoreTrainingDraft();
 refreshProfileForm();
 setTheme();
 fillForm($('#nutrition-form'), drafts['nutrition-form'] || {});
-for (const formId of ['preset-form', 'steps-form', 'weigh-in-form']) fillForm($('#' + formId), drafts[formId] || {});
+for (const formId of ['preset-form', 'steps-form', 'cardio-form', 'weigh-in-form']) fillForm($('#' + formId), drafts[formId] || {});
 installAppleIcon();
 show(state.active ? 'training' : tab);
 tick();
@@ -2266,6 +2445,9 @@ registerWorker();
 document.addEventListener('click', onClick);
 document.addEventListener('change', onChange);
 document.addEventListener('submit', onSubmit);
+$('#workout-recap').addEventListener('close', ({ target }) => {
+  if (!target.open) workoutRecap = undefined;
+});
 $('#training-exercise').addEventListener('blur', ({ target }) => selectTrainingExercise(target.value));
 $('#training-exercise').addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.isComposing) {
@@ -2275,6 +2457,7 @@ $('#training-exercise').addEventListener('keydown', event => {
 });
 document.addEventListener('input', ({ target }) => {
   if (target.form?.hasAttribute('data-food-scan')) return;
+  if (target.form?.id === 'cardio-form' && target.name === 'minutes') updateCardioEstimate(target.form);
   if (target.form?.id === 'set-form') {
     saveSetDraft(target.form);
     if (target.name === 'weight') renderWarmUp();
