@@ -18,10 +18,13 @@ const FOCUS_MODES = ['whole', 'upper_min_legs', 'upper'];
 const MAX_PRIORITIES = 3;
 const CALORIE_FLOORS = { male: 1500, female: 1200 };
 const REP_RANGES = { '5-8': [5, 8], '6-10': [6, 10], '8-12': [8, 12], '12-20': [12, 20] };
-const THEMES = ['auto', 'light', 'dark'];
+const THEMES = ['auto', 'light', 'dark', 'baki'];
+const THEME_COLORS = { light: '#F3F6FA', dark: '#090A0F', baki: '#070709' };
 const TABS = ['today', 'training', 'progress', 'profile'];
 const STORAGE_KEY = 'plus-fit:v1';
 const GEMINI_KEY_STORAGE = 'plusfit_gemini_key';
+const BAKI_BG_KEY = 'plusfit_baki_bg';
+const JPEG_DATA_PREFIX = 'data:image/jpeg;base64,';
 const DRAFT_KEY = 'plus-fit:drafts:v1';
 const HOUR = 60 * 60 * 1000;
 const MAX_EXERCISE_LENGTH = 80;
@@ -448,6 +451,7 @@ let pendingBeep = 0;
 let importedState;
 let checkInOpen = false;
 let recordBadgeExercise = null;
+let backgroundRequest = 0;
 let highlightedSet = null;
 const CHARTS = {
   weight: ['Вес тела', 'кг'],
@@ -582,9 +586,99 @@ function entry(now) {
 }
 
 function setTheme() {
-  const dark = state.settings.theme === 'dark' || (state.settings.theme === 'auto' && themeMedia.matches);
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  $('meta[name="theme-color"]').content = dark ? '#090A0F' : '#F3F6FA';
+  const choice = state.settings.theme;
+  const theme = choice === 'auto' ? (themeMedia.matches ? 'dark' : 'light') : choice;
+  document.documentElement.dataset.theme = theme;
+  $('meta[name="theme-color"]').content = THEME_COLORS[theme];
+  $('#record-badge').textContent = personalRecordMessage();
+  renderBakiBackground();
+}
+
+function personalRecordMessage() {
+  return state.settings.theme === 'baki' ? '🔥 ПРЕДЕЛ ПРЕОДОЛЁН (PR)!' : '🏆 Новый рекорд (PR)!';
+}
+
+function renderBakiBackground() {
+  const enabled = state.settings.theme === 'baki';
+  $('#baki-backdrop').hidden = !enabled;
+  $('#baki-background-controls').hidden = !enabled;
+  if (!enabled) return;
+
+  let photo = null;
+  try { photo = localStorage.getItem(BAKI_BG_KEY); } catch {}
+  const preview = $('#baki-custom-image');
+  const source = photo?.startsWith(JPEG_DATA_PREFIX) ? photo : null;
+  if (preview.getAttribute('src') !== source) {
+    preview.hidden = true;
+    $('#baki-fighter').hidden = false;
+    if (source) preview.src = source;
+    else preview.removeAttribute('src');
+  }
+  $('[data-action="reset-baki-background"]').disabled = photo === null;
+}
+
+async function encodeBakiBackground(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = reject;
+      image.src = url;
+    });
+    const { naturalWidth: width, naturalHeight: height } = image;
+    if (!width || !height) throw new Error('Empty image');
+    const scale = Math.min(1, 1080 / Math.max(width, height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Canvas unavailable');
+    context.fillStyle = '#070709';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const encoded = canvas.toDataURL('image/jpeg', 0.7);
+    if (!encoded.startsWith(JPEG_DATA_PREFIX)) throw new Error('JPEG encoding failed');
+    return encoded;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function saveBakiBackground(file) {
+  if (!file || state.settings.theme !== 'baki') return;
+  const request = ++backgroundRequest;
+  const status = $('#baki-background-status');
+  status.textContent = 'Готовим изображение…';
+  let encoded;
+  try {
+    encoded = await encodeBakiBackground(file);
+  } catch {
+    if (request === backgroundRequest) status.textContent = 'Не удалось открыть изображение. Попробуйте JPEG или PNG.';
+    return;
+  }
+  if (request !== backgroundRequest) return;
+  try {
+    localStorage.setItem(BAKI_BG_KEY, encoded);
+    status.textContent = 'Фон сохранён на этом устройстве.';
+    renderBakiBackground();
+  } catch {
+    status.textContent = 'Не удалось сохранить фон. Проверьте свободное место в браузере.';
+  }
+}
+
+function resetBakiBackground() {
+  backgroundRequest++;
+  const status = $('#baki-background-status');
+  const resetHadFocus = document.activeElement.matches('[data-action="reset-baki-background"]');
+  try {
+    localStorage.removeItem(BAKI_BG_KEY);
+    status.textContent = 'Фон арены восстановлен.';
+    renderBakiBackground();
+    if (resetHadFocus) $('[data-action="pick-baki-background"]').focus();
+  } catch {
+    status.textContent = 'Не удалось сбросить фон. Проверьте настройки хранилища.';
+  }
 }
 
 function renderDate() {
@@ -664,6 +758,12 @@ function setMeter(element, value, target) {
   element.value = target ? Math.min(value, target) : 0;
 }
 
+function setArenaRing(element, value, target) {
+  element.hidden = !target;
+  element.style.setProperty('--ring-progress', (target ? Math.min(value / target, 1) * 100 : 0) + '%');
+  element.classList.toggle('ring-complete', !!target && value >= target);
+}
+
 function setChecklist(key, done) {
   const button = $('[data-check="' + key + '"]');
   const mark = button.querySelector('.check-mark');
@@ -705,6 +805,7 @@ function renderToday() {
   $('#calorie-label').textContent = goal ? (remaining >= 0 ? 'Осталось калорий' : 'Сверх цели') : 'Калории сегодня';
   $('#calorie-value').textContent = pretty(goal ? Math.abs(remaining) : totals.calories);
   $('#calorie-caption').textContent = goal ? pretty(totals.calories) + ' / ' + pretty(goal.calories) : '';
+  setArenaRing($('#arena-calorie-ring'), totals.calories, goal?.calories);
   $('#protein-summary').textContent = pretty(totals.protein) + (goal ? ' / ' + pretty(goal.protein) : '') + ' г';
   setMeter($('#protein-progress'), totals.protein, goal?.protein);
   setGoalCompletion($('#calorie-goal'), !!goal && totals.calories >= goal.calories);
@@ -724,9 +825,9 @@ function renderToday() {
     weeklyTotal += Math.min(weekly.get(group) ?? 0, target);
     weeklyTarget += target;
   }
-  $('#weekly-summary').innerHTML = '<p><span id="weekly-meter-label">Объём за неделю</span><strong>' + pretty(weeklyTotal)
-    + ' / ' + pretty(weeklyTarget) + ' подх.</strong></p><progress class="meter" aria-labelledby="weekly-meter-label" max="'
-    + weeklyTarget + '" value="' + weeklyTotal + '"></progress>';
+  $('#weekly-meter-value').textContent = pretty(weeklyTotal) + ' / ' + pretty(weeklyTarget) + ' подх.';
+  setMeter($('#weekly-meter'), weeklyTotal, weeklyTarget);
+  setArenaRing($('#arena-weekly-ring'), weeklyTotal, weeklyTarget);
 
   $('#nutrition-list').innerHTML = food.length ? '<ul class="item-list">' + food.map(row =>
     '<li class="item-row"><div><strong>' + (row.name ? htmlText(row.name) + ' · ' : '') + foodValues(row)
@@ -1668,7 +1769,7 @@ function saveSet(form) {
     $('#record-badge').animate([{ opacity: .2, transform: 'scale(.94)' }, { opacity: 1, transform: 'scale(1)' }],
       { duration: 230, easing: 'ease-out' });
   }
-  toast(newRecord ? '🏆 Новый рекорд (PR)!' : warmup ? 'Разминочный подход записан' : 'Подход записан');
+  toast(newRecord ? personalRecordMessage() : warmup ? 'Разминочный подход записан' : 'Подход записан');
 }
 
 function setTimer(seconds) {
@@ -1885,6 +1986,10 @@ function registerWorker() {
 }
 
 function onStorage(event) {
+  if (event.key === BAKI_BG_KEY) {
+    renderBakiBackground();
+    return;
+  }
   if (event.key !== STORAGE_KEY && event.key !== null) return;
   try {
     const latest = event.newValue ? stateWithDefaults(JSON.parse(event.newValue)) : emptyState();
@@ -1926,6 +2031,8 @@ function onClick(event) {
       break;
     case 'fill-set': fillPreviousSet(Number(value)); break;
     case 'warm-up': showWarmUp($('#warm-up-result').hidden); break;
+    case 'pick-baki-background': $('#baki-background-file').click(); break;
+    case 'reset-baki-background': resetBakiBackground(); break;
     case 'timer-notifications': void requestTimerNotifications(); break;
     case 'chart-metric':
     case 'chart-period':
@@ -2000,6 +2107,10 @@ function onChange(event) {
     const file = field.files[0];
     field.value = '';
     void prepareImport(file);
+  } else if (field.id === 'baki-background-file') {
+    const file = field.files[0];
+    field.value = '';
+    void saveBakiBackground(file);
   } else if (field.id === 'chart-group') {
     drafts.chartGroup = field.value;
     delete drafts.chartExercise;
@@ -2059,6 +2170,15 @@ function becameVisible() {
   render();
 }
 
+const bakiCustomImage = $('#baki-custom-image');
+bakiCustomImage.addEventListener('load', () => {
+  bakiCustomImage.hidden = false;
+  $('#baki-fighter').hidden = true;
+});
+bakiCustomImage.addEventListener('error', () => {
+  bakiCustomImage.hidden = true;
+  $('#baki-fighter').hidden = false;
+});
 loadState();
 loadDrafts();
 restoreTrainingDraft();

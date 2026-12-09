@@ -36,6 +36,59 @@
     <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
   </svg>
 
+  <div id="baki-backdrop" class="arena-backdrop" aria-hidden="true" hidden>
+    <svg id="baki-fighter" class="arena-fighter" viewBox="0 0 600 900" focusable="false" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="arena-ink" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox">
+          <stop stop-color="#57353b"/><stop offset=".45" stop-color="#292229"/><stop offset="1" stop-color="#100f16"/>
+        </linearGradient>
+        <linearGradient id="arena-rim">
+          <stop stop-color="#ef695a"/><stop offset=".5" stop-color="#74505a"/><stop offset="1" stop-color="#c13a40"/>
+        </linearGradient>
+        <pattern id="arena-hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(32)">
+          <path d="M1 0v7" stroke="#0a080c" stroke-width="2"/>
+        </pattern>
+      </defs>
+      <g fill="#dc2626" opacity=".18">
+        <path d="M307 42 345 160 398 110 384 211 558 112 495 258 600 225 543 398 590 346 529 514 600 495 467 655 504 626 437 852 353 742 288 870 235 745 134 855 151 706 63 754 93 628 8 653 55 525 2 513 64 379 0 350 82 308 24 179 158 235 135 118 226 179Z"/>
+        <path d="M35 116 147 262 73 236 26 298 50 209ZM508 152l62-109-24 155-34 48 10-60zM552 600l46-39-29 170-38 49zM23 611l44 100-39 99 6-84z"/>
+        <g fill="none" stroke="#ff5742" stroke-width="2.5">
+          <path d="m23 532 101-164-50 13 83-155-30 98m460-9L478 453l66-20-106 181 34-103M105 717l91-64-31 93 53-50m173-530 48-69-8 95 59-34"/>
+          <path d="m67 194 51 84m412 77 44-103M68 565l25-42m412 144 47-69m-377 213 28-63m226 69-22-81"/>
+        </g>
+      </g>
+      <g stroke="#0b080e" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+        <path fill="#131019" d="M221 541q59-27 146-5l44 51 19 75 55 106 23 84-80 22-29-44-66-114-35-56-50 82-41 99-21 25-74-17 17-70 33-80 21-111Z"/>
+        <path fill="#25202a" d="m196 593 75 40 27 27-43 71-28 15 13-65-57-52zm174-15 41 30 17 70 57 90-18 17-38-48-71-71z"/>
+        <path fill="url(#arena-ink)" d="M257 176q9-22 5-48l68-6 10 54 41 33 47 30q34 15 44 60l17 20 25-62 6-32-14-26 8-24 18-21 21 3 19 26-11 60-8 73-25 71q-15 35-45 21l-52-54-16-30-28 64-26 99 13 78q-75 34-150-4l11-51-20-69-30-61-4-31-19 38-37 47 23 41 7 30-29 29-34-6-16-33-2-29-30-39 1-30 48-65 25-52q9-50 52-74l43-24Z"/>
+        <path fill="#49313a" d="M257 176q16-14 8-52l64 1 11 51 35 33-52-3-22 38-11-46-48 12-40 11Z"/>
+        <path fill="#3e2e38" d="M259 70q39-28 72 7l12 29-2 34-20 27-32 10-17-20-27-12-9-24 10-11Z"/>
+        <path fill="#17121c" d="m243 120-7-28 16-37 14 4 22-30 6 16 31-23-1 25 24-1-8 16 17 17-12 8 5 19-16 20-3-24-21-19-24 6-15 28-11-10-10 15Z"/>
+        <path fill="#623b43" d="M156 260q25-36 64-27l28 22-13 30-38 38-36 10-16-24Zm223-29 48 11q36 21 40 61l-38 28-30-17-37-49Z"/>
+        <path fill="#37232e" d="M191 304q17-13 43-44 17-14 51-16l18 47-13 70-18 36-22 17-30-30-35-57Zm201-10-31-38-40-18-17 51 13 97 21 33 36-40 34-56Z"/>
+        <path fill="#49303a" d="M212 358q32 29 57 32l25-23-4 86-47 41-24-60-18-46zm178-2q-29 31-62 33l-20-23 2 88 43 40 26-62 20-48z"/>
+        <path fill="#2a1e2a" d="m251 475 47-35 47 36-17 50 28 45-61 25-60-22 16-40-7-42Z"/>
+        <path fill="#59333d" d="m158 318 24 6 12 23-26 43-32 29-37-4 27-46Zm-62 98 37 2 25 34-9 22-26 9-30-17-17-26Zm326-91 45-24 19 28-5 38-20 33-31-24-15-30Zm101-65 37-21-8 60-24 69-34 38-24-11 22-30z"/>
+        <path fill="#49313a" d="m507 201 7-25 19-19 18 2 17 22-10 30-13 17-25-3ZM124 473l25-6 15 18-5 19-23 23-30-4-11-23 9-17Z"/>
+        <path fill="#312430" d="m227 551 66 23 70-24 18 29-11 30-73 16-86-27Z"/>
+      </g>
+      <g fill="url(#arena-hatch)" opacity=".7">
+        <path d="m164 265 42-19 23 13-42 17-27 30zm225-26 28 7 40 38-30-13-41-17zm-196 95 69 52-17 21-29-29zm204 9-33 38-26 20 13-38zm-172 50 45 28-22 52-16-17zm147 7-40 25 16 54 25-45zM128 358l14-17 9 23-21 37-26 11zm344 6-22 20-22-29 19-19zm66-80-17 69-18 19 10-48zM248 619l38 23-29 50-16-21zm142-8 22 17 33 89-24-34-31-50z"/>
+      </g>
+      <g fill="none" stroke="url(#arena-rim)" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round" opacity=".84">
+        <path d="M250 85q9-21 26-31m-31 70 9 15 14 4m34 22 21-13 13-21m-79 47-36 25-42 19q-27 18-40 50m198-98 45 46 36 11q33 15 46 48m-302 17q11-36 58-48m-38 54 37-23 16-19m179 10-29-26-26-4m31 61 19 31 16 12m-238-19-22 37-26 22m-43 30 33 14 15 22m340-58 24-54 15-54m-23-60 10-29 22-19M210 336q-4 25 35 54l23 1m126-57q-15 40-55 59m-111 11 27 39m122-42-25 48m-87 45 30-13 29 12m-91 65 64 21 51-17m-143 50-44 120-21 64m271-142 25 64 35 63"/>
+        <path stroke-width="1.5" d="m267 217 20 15 10 36m35-49-16 18-11 41m-68 3 25-17m-33 37 42-21m76-10 34 22m-35-9 25 25m-119 93 26-20m60 25-18-26m-68 87 30-9m70 10-35-13m-67 88 31 10m45-1 38-13m-181-89 13 19m351-294 10-5m-9 12 14-7m-430 305 16-14m-5 25 15-13"/>
+      </g>
+      <g fill="none" stroke="#0d0a11" stroke-width="4" stroke-linecap="round">
+        <path d="m296 183 3 46 5 66-4 97 5 60m-17-134 8 10-7 14 7 22-9 24m29-72-9 11 7 17-6 17 8 22m-83-138q33-11 48 6m88-24q-25-4-49 14m-129 87q24 36 63 56m143-53q-24 37-63 56m-111 23 24 36 13 40m121-77-24 37-13 41m-87 68 18 45m40-30 12-17m-136 41 19 59m214-43-31 57"/>
+      </g>
+      <g fill="#d96858" opacity=".8">
+        <path d="m93 311-9 24 17-20zm399-52 15-38-3 40zm-376 291-18-17 5 28zm369-100 31-20-17 29zm-294 292-13 47 24-42zm236-11 18 38-7-47z"/>
+      </g>
+    </svg>
+    <img id="baki-custom-image" alt="" hidden>
+  </div>
+
   <div class="shell">
     <header class="masthead">
       <span class="wordmark"><span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg></span>Plus Fit</span>
@@ -53,6 +106,7 @@
               <strong><span id="calorie-value">0</span> <small>ккал</small></strong>
               <span id="calorie-caption"></span>
               <span class="completion-label" hidden></span>
+              <span id="arena-calorie-ring" class="arena-ring" aria-hidden="true" hidden></span>
             </div>
             <div class="day-meters">
               <div class="protein-goal goal-track" id="protein-goal"><p><strong id="protein-label">Белок</strong><span id="protein-summary"></span></p><progress id="protein-progress" class="meter" aria-labelledby="protein-label"></progress><span class="completion-label" hidden></span></div>
@@ -109,7 +163,11 @@
           </article>
           <article class="card roomy recovery-card" aria-labelledby="recovery-title">
             <div class="section-head"><div class="section-icon training"><svg class="icon" aria-hidden="true"><use href="#i-training"></use></svg></div><div><h2 id="recovery-title">Восстановление</h2><p>Оценка по времени отдыха и объёму</p></div></div>
-            <div id="weekly-summary" class="weekly-summary"></div>
+            <div id="weekly-summary" class="weekly-summary">
+              <p><span id="weekly-meter-label">Объём за неделю</span><strong id="weekly-meter-value"></strong></p>
+              <progress id="weekly-meter" class="meter" aria-labelledby="weekly-meter-label"></progress>
+              <span id="arena-weekly-ring" class="arena-ring" aria-hidden="true"></span>
+            </div>
             <div id="recovery-list"></div>
           </article>
           <article class="card roomy goal-track" id="step-goal-card" aria-labelledby="steps-title">
@@ -288,7 +346,14 @@
               <label><input type="radio" name="theme" value="auto"><span>Система</span></label>
               <label><input type="radio" name="theme" value="light"><span>Светлая</span></label>
               <label><input type="radio" name="theme" value="dark"><span>Тёмная</span></label>
+              <label><input type="radio" name="theme" value="baki"><span>Баки</span></label>
             </div></fieldset>
+            <div id="baki-background-controls" class="baki-background-controls" hidden>
+              <button type="button" class="button secondary wide" data-action="pick-baki-background">Загрузить свой скрин на фон</button>
+              <input id="baki-background-file" type="file" accept="image/*" hidden>
+              <button type="button" class="button quiet wide" data-action="reset-baki-background" disabled>Сбросить фон</button>
+              <p id="baki-background-status" class="subtle" role="status"></p>
+            </div>
             <label class="toggle"><span>Звук таймера</span><input id="sound" type="checkbox" role="switch"><span class="switch" aria-hidden="true"></span></label>
             <div class="notification-setting">
               <button type="button" class="button secondary wide" data-action="timer-notifications" aria-describedby="notification-status">Уведомления таймера</button>

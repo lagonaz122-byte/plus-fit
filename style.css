@@ -518,3 +518,105 @@ body.with-rest-timer .toast { bottom: calc(var(--bottom) + 119px); }
 .photo-ingredient-weight label { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px; }
 .photo-ingredient-weight input:not([type]) { font-size: 16px; margin: 0; text-align: center; }
 .photo-ingredient-weight .button { padding-inline: 3px; }
+
+:root[data-theme="baki"] {
+  --bg: #070709;
+  --surface: #111116;
+  --fill: #211a20;
+  --text: #fff5f1;
+  --muted: #c9b8bc;
+  --line: rgba(220, 38, 38, .32);
+  --line-strong: rgba(244, 97, 81, .54);
+  --blue: #ffa58d;
+  --blue-soft: #3a1c24;
+  --green: #10B981;
+  --green-soft: #0e3127;
+  --orange: #ffac79;
+  --orange-soft: #3c231c;
+  --red: #ff9390;
+  --red-soft: #3d1a21;
+  --ink: #321622;
+  --primary-text: #fff;
+  --tab: rgba(13, 9, 13, .96);
+  --chart-weight: #ff937c;
+  --chart-calories: #ffac79;
+  --chart-tonnage: #72ddad;
+  --radius: 8px;
+  --arena-red: #DC2626;
+  --arena-orange: #EA580C;
+  --arena-gradient: linear-gradient(115deg, var(--arena-red), var(--arena-orange));
+  --arena-button: linear-gradient(rgb(0 0 0 / .24), rgb(0 0 0 / .24)), var(--arena-gradient);
+}
+
+.arena-backdrop {
+  position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden;
+  background: radial-gradient(ellipse at 55% 43%, rgb(111 14 29 / .34), transparent 70%);
+}
+.arena-fighter {
+  position: absolute; top: 52%; left: 50%; width: min(110vw, 700px); height: min(93vh, 1030px);
+  transform: translate(-50%, -50%);
+}
+#baki-custom-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .18; }
+[data-theme="baki"] .shell { position: relative; z-index: 1; }
+[data-theme="baki"] .card,
+[data-theme="baki"] .calorie-capsule {
+  background: rgba(17, 17, 22, .86);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+[data-theme="baki"] :is(.card, .calorie-capsule, .tabbar button, .segmented, .segmented span, .preset-chip, .rest-bar, .toast) {
+  border-radius: 8px;
+}
+[data-theme="baki"] :is(.button, input:not([type="radio"],[type="checkbox"],[type="file"]), select, textarea) {
+  border-radius: 8px;
+  border-color: var(--line);
+}
+[data-theme="baki"] :is(h1, h2, h3, .wordmark, #calorie-value, .chart-metrics strong, .target-card strong, #timer-value) {
+  font-weight: 850;
+}
+[data-theme="baki"] .button.primary,
+[data-theme="baki"] .tabbar [aria-current="page"],
+[data-theme="baki"] [name="theme"]:checked + span {
+  color: #fff;
+  background: var(--arena-button);
+  font-weight: 800;
+}
+[data-theme="baki"] .brand-mark { border-radius: 8px; color: #fff; background: var(--arena-button); }
+[data-theme="baki"] .record-badge {
+  border: 1px solid var(--line-strong); border-radius: 8px; color: #ffc09d;
+  background: #3c171e; font-weight: 850; letter-spacing: .025em;
+}
+[data-theme="baki"] .goal-track.goal-done { border-color: #10B981; background: rgba(16, 185, 129, .14); }
+[data-theme="baki"] .meter::-webkit-progress-value,
+[data-theme="baki"] .steps-progress::-webkit-progress-value { background: var(--arena-gradient); }
+[data-theme="baki"] .meter::-moz-progress-bar,
+[data-theme="baki"] .steps-progress::-moz-progress-bar { background: var(--arena-gradient); }
+[data-theme="baki"] .goal-done .meter::-webkit-progress-value,
+[data-theme="baki"] .goal-done .steps-progress::-webkit-progress-value { background: var(--green); }
+[data-theme="baki"] .goal-done .meter::-moz-progress-bar,
+[data-theme="baki"] .goal-done .steps-progress::-moz-progress-bar { background: var(--green); }
+
+.arena-ring { display: none; }
+[data-theme="baki"] .arena-ring {
+  display: block; aspect-ratio: 1; border-radius: 50%;
+  background: conic-gradient(var(--arena-red), var(--arena-orange) var(--ring-progress, 0%), var(--fill) var(--ring-progress, 0%));
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+}
+[data-theme="baki"] .arena-ring.ring-complete { --arena-red: #10B981; --arena-orange: #10B981; }
+[data-theme="baki"] .calorie-capsule:has(.arena-ring:not([hidden])) {
+  grid-template-columns: minmax(0, 1fr) 25px; padding-inline: 8px;
+}
+[data-theme="baki"] #calorie-caption,
+[data-theme="baki"] .calorie-capsule .completion-label { grid-column: 1 / -1; }
+[data-theme="baki"] #arena-calorie-ring { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+[data-theme="baki"] .weekly-summary { display: grid; grid-template-columns: minmax(0, 1fr) 33px; column-gap: 9px; }
+[data-theme="baki"] .weekly-summary p { align-self: end; }
+[data-theme="baki"] #arena-weekly-ring { grid-column: 2; grid-row: 1 / span 2; }
+.baki-background-controls { display: grid; gap: 5px; }
+.baki-background-controls .button { font-size: .84rem; }
+#baki-background-status:empty { display: none; }
+
+@media (min-width: 760px) {
+  .arena-fighter { left: 61%; }
+}
