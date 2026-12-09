@@ -130,6 +130,11 @@
               <li><button type="button" data-action="go-steps" data-check="steps"><span class="check-mark"></span>Норма шагов<span class="check-status visually-hidden"></span><svg class="icon check-arrow" aria-hidden="true"><use href="#i-arrow"></use></svg></button></li>
               <li><button type="button" data-action="start" data-check="training"><span class="check-mark"></span>Тренировка<span class="check-status visually-hidden"></span><svg class="icon check-arrow" aria-hidden="true"><use href="#i-arrow"></use></svg></button></li>
             </ul>
+            <section id="today-split" class="split-plan" aria-labelledby="today-split-title">
+              <h3 id="today-split-title" class="split-heading"></h3>
+              <p class="split-groups" aria-live="polite"></p>
+              <div class="split-days" role="group" aria-label="День тренировочного сплита"></div>
+            </section>
             <button type="button" class="button primary wide start-training" data-action="start"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg><span id="start-label">Начать тренировку</span></button>
           </article>
           <article class="card roomy nutrition-card" aria-labelledby="nutrition-title">
@@ -225,6 +230,11 @@
             <button type="button" class="button quiet cancel-workout-pill" id="cancel-workout-top" data-action="cancel-workout" aria-label="Отменить тренировку" hidden>Отменить</button>
           </div>
         </div>
+        <section id="training-split" class="card split-plan" aria-labelledby="training-split-title">
+          <h2 id="training-split-title" class="split-heading"></h2>
+          <p class="split-groups" aria-live="polite"></p>
+          <div class="split-days" role="group" aria-label="День тренировочного сплита"></div>
+        </section>
         <div id="training-empty" class="card roomy empty-stack" hidden>
           <div class="section-icon training"><svg class="icon" aria-hidden="true"><use href="#i-training"></use></svg></div>
           <h2>Готовы к тренировке?</h2>
@@ -622,6 +632,10 @@
         <label><input type="radio" name="focus" value="whole" checked><span>Всё тело</span></label>
         <label><input type="radio" name="focus" value="upper_min_legs"><span>Верх + минимум на ноги</span></label>
         <label><input type="radio" name="focus" value="upper"><span>Только верх (без ног)</span></label>
+      </div></fieldset>
+      <fieldset><legend>Тренировок в неделю</legend><div class="segmented">
+        <label><input type="radio" name="freq" value="3"><span>3 раза</span></label>
+        <label><input type="radio" name="freq" value="4" checked><span>4 раза</span></label>
       </div></fieldset>
       <fieldset aria-describedby="priority-help">
         <legend>Приоритет мышечных групп</legend>

@@ -379,6 +379,22 @@ dialog::backdrop { background: rgb(20 23 34 / .55); }
 .group-chip strong { font-size: .79rem; }
 .group-chip small { font-weight: 650; color: var(--muted); font-variant-numeric: tabular-nums; }
 .group-chip[aria-pressed="true"] { border-color: var(--blue); background: var(--blue-soft); color: var(--blue); }
+.split-plan {
+  --split-accent: var(--blue);
+  display: grid; gap: 5px;
+}
+[data-theme="baki"] .split-plan, [data-theme="baki"] .group-chip { --split-accent: #F97316; }
+#today-split { margin-block: 9px 12px; }
+#training-split { margin-bottom: 12px; padding: 11px 12px; }
+.split-heading { font-size: .9rem; }
+.split-groups { color: var(--muted); font-size: .83rem; }
+.split-days { display: flex; flex-wrap: wrap; gap: 5px; }
+.split-days .button { border-radius: 999px; padding: 4px 8px; font-size: .76rem; white-space: nowrap; }
+.split-days .button[aria-pressed="true"] { color: var(--text); border-color: var(--split-accent); background: var(--blue-soft); }
+.group-chip.is-planned strong::before {
+  content: ""; display: inline-block; width: 6px; height: 6px; margin-inline-end: 4px;
+  vertical-align: .12em; border-radius: 50%; background: var(--split-accent, var(--blue));
+}
 .session-plan {
   --session-plan-accent: #3B82F6;
   --session-plan-number: #FFFFFF;

@@ -3,9 +3,24 @@
 const GROUPS = [
   ['chest', 'Грудь'], ['back', 'Спина'], ['shoulders', 'Плечи'],
   ['biceps', 'Бицепс'], ['triceps', 'Трицепс'], ['forearms', 'Предплечья'],
-  ['core', 'Кор'], ['legs', 'Ноги'],
+  ['core', 'Пресс'], ['legs', 'Ноги'],
 ];
 const GROUP_NAMES = new Map(GROUPS);
+const CORE_ALIASES = new Set(['кор', 'пресс/кор', 'пресс', 'abs']);
+const DEFAULT_FREQUENCY = 4;
+const TRAINING_SPLITS = {
+  3: [
+    ['chest', 'back', 'shoulders'],
+    ['biceps', 'triceps', 'shoulders'],
+    ['chest', 'back', 'biceps', 'triceps', 'core'],
+  ],
+  4: [
+    ['chest', 'back', 'triceps'],
+    ['biceps', 'triceps', 'shoulders'],
+    ['back', 'chest', 'biceps'],
+    ['biceps', 'triceps', 'shoulders', 'core'],
+  ],
+};
 const ACTIVITY = { low: 1.2, light: 1.375, medium: 1.55, high: 1.725, veryHigh: 1.9 };
 const GOALS = {
   cut_mild: { calories: -350, protein: 2, weekly: -.4, label: 'Комфортная сушка' },
@@ -58,7 +73,8 @@ const WEEKLY_VOLUME = {
 
 function emptyState() {
   return { version: 1, profile: null, nutrition: [], sets: [], weights: [], active: null,
-    settings: { theme: 'dark', sound: true, stepGoal: DEFAULT_STEP_GOAL },
+    settings: { theme: 'dark', sound: true, stepGoal: DEFAULT_STEP_GOAL, freq: DEFAULT_FREQUENCY, splitDay: 1 },
+    completedWorkouts: {},
     lastCheckIn: null, notes: {}, exerciseNames: {}, repRanges: {}, presets: [], steps: {}, cardio: [], barcodeProducts: {} };
 }
 
@@ -171,9 +187,73 @@ function exerciseKey(name) {
   return (name ?? '').trim().toLowerCase();
 }
 
+function normalizeGroup(group) {
+  if (typeof group !== 'string' || GROUP_NAMES.has(group)) return group;
+  return CORE_ALIASES.has(exerciseKey(group).replace(/\s*\/\s*/g, '/')) ? 'core' : group;
+}
+
+function isCoreName(name) {
+  return typeof name === 'string' && normalizeGroup(exerciseKey(name)) === 'core';
+}
+
 function exerciseSlot(group, name) {
   const key = exerciseKey(name);
-  return !key || key === exerciseKey(GROUP_NAMES.get(group)) ? group : group + ':' + key;
+  return !key || key === exerciseKey(GROUP_NAMES.get(group)) || (group === 'core' && isCoreName(key))
+    ? group : group + ':' + key;
+}
+
+function normalizeSlot(slot) {
+  const [group, ...parts] = slot.split(':');
+  if (normalizeGroup(group) !== 'core') return slot;
+  return exerciseSlot('core', parts.join(':'));
+}
+
+function normalizeGroupKeys(map, normalizeKey, merge) {
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return map;
+  const entries = Object.entries(map);
+  if (entries.every(([key]) => key === normalizeKey(key))) return map;
+  const normalized = new Map(entries.filter(([key]) => key === normalizeKey(key)));
+  for (const [key, value] of entries) {
+    const target = normalizeKey(key);
+    if (key === target) continue;
+    if (!normalized.has(target)) normalized.set(target, value);
+    else if (merge) normalized.set(target, merge(normalized.get(target), value));
+  }
+  return Object.fromEntries(normalized);
+}
+
+function normalizeMuscles(data) {
+  const result = { ...data };
+  if (Array.isArray(data.sets)) result.sets = data.sets.map(row => {
+    if (!row) return row;
+    const group = normalizeGroup(row.group);
+    const exercise = group === 'core' && isCoreName(row.exercise) ? GROUP_NAMES.get(group) : row.exercise;
+    return group === row.group && exercise === row.exercise ? row : { ...row, group, exercise };
+  });
+  if (Array.isArray(data.profile?.priorities)) {
+    const priorities = data.profile.priorities.map(normalizeGroup);
+    result.profile = { ...data.profile, priorities: priorities.some((group, i) => group !== data.profile.priorities[i])
+      ? [...new Set(priorities)] : priorities };
+  }
+  for (const field of ['notes', 'repRanges']) {
+    if (Object.hasOwn(data, field)) result[field] = normalizeGroupKeys(data[field], normalizeSlot);
+  }
+  if (Object.hasOwn(data, 'exerciseNames')) {
+    result.exerciseNames = normalizeGroupKeys(data.exerciseNames, normalizeGroup, (first, second) =>
+      Array.isArray(first) && Array.isArray(second) ? [...new Set([...first, ...second])] : null);
+  }
+  const draft = data.active?.draft;
+  if (draft && typeof draft === 'object' && !Array.isArray(draft)) {
+    const normalized = { ...draft, group: normalizeGroup(draft.group), inputs: normalizeGroupKeys(draft.inputs, normalizeSlot) };
+    if (Object.hasOwn(draft, 'exercises')) {
+      normalized.exercises = normalizeGroupKeys(draft.exercises, normalizeGroup);
+      if (isCoreName(normalized.exercises?.core)) {
+        normalized.exercises = { ...normalized.exercises, core: GROUP_NAMES.get('core') };
+      }
+    }
+    result.active = { ...data.active, draft: normalized };
+  }
+  return result;
 }
 
 function validExerciseSlot(slot) {
@@ -201,6 +281,11 @@ function validState(data) {
   const { nutrition, sets, weights, active, settings } = data;
   return settings && THEMES.includes(settings.theme) && typeof settings.sound === 'boolean'
     && (!Object.hasOwn(settings, 'stepGoal') || numberIn(settings.stepGoal, 1, MAX_STEPS, true))
+    && (!Object.hasOwn(settings, 'freq') || Object.hasOwn(TRAINING_SPLITS, settings.freq)
+      && typeof settings.freq === 'number')
+    && (!Object.hasOwn(settings, 'splitDay') || numberIn(settings.splitDay, 1, settings.freq ?? DEFAULT_FREQUENCY, true))
+    && (!Object.hasOwn(data, 'completedWorkouts') || validMap(data.completedWorkouts,
+      (session, date) => validId(session) && validDay(date)))
     && (!Object.hasOwn(data, 'lastCheckIn') || data.lastCheckIn === null || validDay(data.lastCheckIn))
     && (!Object.hasOwn(data, 'notes') || validMap(data.notes, (key, value) =>
       validExerciseSlot(key) && typeof value === 'string' && value.length <= MAX_NOTE_LENGTH))
@@ -226,9 +311,12 @@ function validState(data) {
       && (!Object.hasOwn(active, 'draft') || validTrainingDraft(active.draft))));
 }
 
-function stateWithDefaults(data) {
+function stateWithDefaults(saved) {
+  if (!saved || saved.version !== 1) throw new Error('Invalid Plus Fit data');
+  const data = normalizeMuscles(saved);
   if (!validState(data)) throw new Error('Invalid Plus Fit data');
-  return { ...emptyState(), ...data, settings: { stepGoal: DEFAULT_STEP_GOAL, ...data.settings },
+  const defaults = emptyState();
+  return { ...defaults, ...data, settings: { ...defaults.settings, ...data.settings },
     profile: data.profile ? { calorieAdjustment: 0, priorities: [], ...data.profile,
       goal: normalizeGoal(data.profile.goal) } : null };
 }
@@ -307,10 +395,30 @@ function workoutVolume(rows, day, session) {
   return { before, current, weekly };
 }
 
-function sessionSetTarget(weeklyTarget, completedBeforeCurrentSession, priority, shortWorkout = false) {
+function completedWorkoutsThisWeek(data, day) {
+  const start = weekStart(day);
+  const end = shiftDay(start, 6);
+  const active = data.active?.id;
+  const dates = new Map(Object.entries(data.completedWorkouts));
+  // В старых копиях дата завершения не записывалась. Берём дату последнего подхода в сессии.
+  for (const { session, day: setDay } of data.sets) {
+    if (session === active || Object.hasOwn(data.completedWorkouts, session)) continue;
+    if (!dates.has(session) || setDay > dates.get(session)) dates.set(session, setDay);
+  }
+  return [...dates].filter(([session, date]) => session !== active && date >= start && date <= end).length;
+}
+
+function splitGroups(data) {
+  const { freq, splitDay } = data.settings;
+  const groups = TRAINING_SPLITS[freq][splitDay - 1];
+  return splitDay === freq && data.profile?.focus !== 'upper' ? [...groups, 'legs'] : groups;
+}
+
+function sessionSetTarget(weeklyTarget, completedBeforeCurrentSession, remainingSessions, shortWorkout = false) {
   const remainingWeekly = Math.max(0, weeklyTarget - completedBeforeCurrentSession);
-  const target = Math.min(remainingWeekly, priority ? 7 : 6);
-  return shortWorkout && target > 0 ? Math.max(2, Math.round(target * .6)) : target;
+  if (!remainingWeekly) return 0;
+  const target = Math.max(1, Math.min(8, Math.ceil(remainingWeekly / remainingSessions)));
+  return shortWorkout ? Math.min(target, Math.max(2, Math.round(target * .6))) : target;
 }
 
 function countStreak(days, day) {
@@ -579,8 +687,9 @@ function loadState() {
     if (!raw) return;
     const saved = JSON.parse(raw);
     state = stateWithDefaults(saved);
-    if (saved.profile?.goal !== state.profile?.goal && localStorage.getItem(STORAGE_KEY) === raw) {
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+    const updated = JSON.stringify(state);
+    if (updated !== JSON.stringify(saved) && localStorage.getItem(STORAGE_KEY) === raw) {
+      try { localStorage.setItem(STORAGE_KEY, updated); } catch {}
     }
   } catch {
     storageDamaged = true;
@@ -615,6 +724,11 @@ function loadDrafts() {
   } catch {}
   const profileDraft = drafts['profile-data'];
   if (typeof profileDraft?.goal === 'string') profileDraft.goal = normalizeGoal(profileDraft.goal);
+  if (typeof drafts.chartGroup === 'string') {
+    drafts.chartGroup = normalizeGroup(drafts.chartGroup);
+    if (typeof drafts.chartExercise === 'string') drafts.chartExercise = normalizeSlot(drafts.chartExercise);
+  }
+  if (typeof drafts['set-form']?.group === 'string') drafts['set-form'].group = normalizeGroup(drafts['set-form'].group);
   if (TABS.includes(drafts.tab)) tab = drafts.tab;
 }
 
@@ -964,6 +1078,7 @@ function renderCardio() {
 
 function renderToday() {
   const rows = visibleSets(state);
+  renderSplitPlan($('#today-split'), splitGroups(state));
   $('#start-label').textContent = state.active ? 'Продолжить тренировку' : 'Начать тренировку';
   const food = state.nutrition.filter(row => row.day === day).sort((a, b) => b.at - a.at);
   const totals = food.reduce((sum, row) => ({ calories: sum.calories + row.calories,
@@ -1033,7 +1148,22 @@ function renderHistorySets(rows) {
     : emptyMessage('Подходов пока нет.');
 }
 
-function renderGroupChips(groups, selected, weekly) {
+function renderSplitPlan(panel, groups) {
+  const { freq, splitDay } = state.settings;
+  panel.querySelector('.split-heading').textContent = 'Сплит · День ' + splitDay + ' из ' + freq;
+  const label = panel.querySelector('.split-groups');
+  const groupNames = groups.map(group => GROUP_NAMES.get(group)).join(' · ');
+  if (label.textContent !== groupNames) label.textContent = groupNames;
+  const days = panel.querySelector('.split-days');
+  if (days.children.length !== freq) {
+    days.innerHTML = TRAINING_SPLITS[freq].map((_, index) =>
+      '<button class="button secondary" type="button" data-action="split-day" data-value="' + (index + 1)
+      + '">День ' + (index + 1) + '</button>').join('');
+  }
+  for (const button of days.children) button.setAttribute('aria-pressed', String(Number(button.dataset.value) === splitDay));
+}
+
+function renderGroupChips(groups, selected, weekly, planned) {
   const rail = $('#training-groups');
   const key = groups.map(([group]) => group).join(',');
   if (rail.dataset.groups !== key) {
@@ -1044,7 +1174,11 @@ function renderGroupChips(groups, selected, weekly) {
   }
   for (const chip of rail.querySelectorAll('button')) {
     const group = chip.dataset.value;
+    const inPlan = planned.includes(group);
     chip.setAttribute('aria-pressed', String(group === selected));
+    chip.classList.toggle('is-planned', inPlan);
+    if (inPlan) chip.setAttribute('aria-description', 'В плане на сегодня');
+    else chip.removeAttribute('aria-description');
     const count = weekly.get(group) ?? 0;
     const { target } = volumeGoal(state.profile, group);
     chip.querySelector('small').textContent = count + '/' + target + ' нед.';
@@ -1053,10 +1187,11 @@ function renderGroupChips(groups, selected, weekly) {
 }
 
 function renderSessionPlan(group, volume) {
-  const { target: weeklyTarget, priority } = volumeGoal(state.profile, group);
+  const { target: weeklyTarget } = volumeGoal(state.profile, group);
   const completed = volume.current.get(group) ?? 0;
   const shortWorkout = state.active.shortWorkout === true;
-  const target = sessionSetTarget(weeklyTarget, volume.before.get(group) ?? 0, priority, shortWorkout);
+  const remainingSessions = Math.max(1, state.settings.freq - completedWorkoutsThisWeek(state, day));
+  const target = sessionSetTarget(weeklyTarget, volume.before.get(group) ?? 0, remainingSessions, shortWorkout);
   const weeklyCount = volume.weekly.get(group) ?? 0;
   const sets = $('#session-plan-sets');
   const count = completed + ' / ' + target;
@@ -1301,6 +1436,8 @@ function rirCue(group) {
 
 function renderTraining() {
   const active = state.active;
+  const planned = splitGroups(state);
+  renderSplitPlan($('#training-split'), planned);
   $('#training-empty').hidden = !!active;
   $('#training-active').hidden = !active;
   $('#cancel-workout-top').hidden = !active;
@@ -1313,7 +1450,7 @@ function renderTraining() {
   const exercise = active.draft?.exercises?.[group] ?? '';
   const slot = exerciseSlot(group, exercise);
   const volume = workoutVolume(visibleSets(state), day, active.id);
-  renderGroupChips(groups, group, volume.weekly);
+  renderGroupChips(groups, group, volume.weekly, planned);
   renderSessionPlan(group, volume);
   const form = $('#set-form');
   const input = $('#training-exercise');
@@ -1683,6 +1820,7 @@ function renderProfile() {
     + pretty(goal.calories) + ' ккал</strong></div><div class="card target-card"><p>Белок в день</p><strong>'
     + pretty(goal.protein) + ' г</strong></div>' : '';
   for (const radio of document.querySelectorAll('[name="theme"]')) radio.checked = radio.value === state.settings.theme;
+  fillForm($('#profile-data'), { freq: state.settings.freq });
   $('#sound').checked = state.settings.sound;
   renderNotificationSetting();
   fillForm($('#step-goal-form'), { goal: state.settings.stepGoal, ...drafts['step-goal-form'] });
@@ -1725,6 +1863,7 @@ function refreshProfileForm() {
   fillForm(form, state.profile || {});
   for (const group of state.profile?.priorities ?? []) form.elements.namedItem('priority-' + group).checked = true;
   fillForm(form, drafts[form.id] || {});
+  fillForm(form, { freq: state.settings.freq });
   updatePriorityOptions(form);
   updateGoalHint(form);
 }
@@ -1913,7 +2052,7 @@ function applyCheckIn() {
 function startTraining() {
   if (!state.active && !commit(latest => latest.active ? latest : ({
     ...latest, active: { id: id(), startedAt: Date.now(), timerEnd: null,
-      draft: { group: trainingGroup(latest), inputs: {} } },
+      draft: { group: splitGroups(latest)[0], inputs: {} } },
   }))) return;
   show('training', true);
   updateWakeLock();
@@ -1963,8 +2102,13 @@ function finishTraining() {
   let recap;
   if (!session || !commit(latest => {
     if (latest.active?.id !== session) return null;
-    recap = buildWorkoutRecap(latest, Date.now());
-    return { ...latest, active: null };
+    const now = Date.now();
+    recap = buildWorkoutRecap(latest, now);
+    const { freq, splitDay } = latest.settings;
+    return { ...latest, active: null,
+      completedWorkouts: { ...latest.completedWorkouts, [session]: localDay(now) },
+      settings: { ...latest.settings, splitDay: splitDay % freq + 1 },
+    };
   })) return;
   pendingBeep = 0;
   showWarmUp(false);
@@ -2020,6 +2164,19 @@ function setShortWorkout(enabled) {
   commit(latest => latest.active?.id === session
     ? { ...latest, active: { ...latest.active, shortWorkout: enabled } } : null);
   renderTraining();
+}
+
+function setTrainingFrequency(freq) {
+  if (!Object.hasOwn(TRAINING_SPLITS, freq)) return;
+  commit(latest => ({ ...latest, settings: { ...latest.settings, freq,
+    splitDay: Math.min(latest.settings.splitDay, freq) } }));
+  fillForm($('#profile-data'), { freq: state.settings.freq });
+}
+
+function selectSplitDay(splitDay) {
+  syncDay();
+  if (commit(latest => numberIn(splitDay, 1, latest.settings.freq, true)
+      ? { ...latest, settings: { ...latest.settings, splitDay } } : null)) render();
 }
 
 function saveRepRange(range) {
@@ -2320,6 +2477,7 @@ function onClick(event) {
       break;
     }
     case 'training-group': selectTrainingGroup(value); break;
+    case 'split-day': selectSplitDay(Number(value)); break;
     case 'training-exercise': selectTrainingExercise(value); break;
     case 'new-exercise':
       if (selectTrainingExercise('')) $('#training-exercise').focus();
@@ -2423,6 +2581,8 @@ function onChange(event) {
     saveRepRange(field.value);
   } else if (field.id === 'short-workout') {
     setShortWorkout(field.checked);
+  } else if (field.form?.id === 'profile-data' && field.name === 'freq') {
+    setTrainingFrequency(Number(field.value));
   } else if (field.form?.id === 'cardio-form' && field.name === 'type') {
     updateCardioEstimate(field.form);
     saveDraft(field.form);
@@ -2511,6 +2671,7 @@ if (window.top === window.self) {
   });
   document.addEventListener('input', ({ target }) => {
     if (target.form?.hasAttribute('data-food-scan')) return;
+    if (target.form?.id === 'profile-data' && target.name === 'freq') return;
     if (target.form?.id === 'cardio-form' && target.name === 'minutes') updateCardioEstimate(target.form);
     if (target.form?.id === 'set-form') {
       saveSetDraft(target.form);

@@ -2,7 +2,7 @@
 
 const SCOPE = new URL(self.registration.scope);
 const CACHE_PREFIX = 'plus-fit-shell:' + SCOPE.pathname + ':';
-const CACHE_NAME = CACHE_PREFIX + 'v25';
+const CACHE_NAME = CACHE_PREFIX + 'v26';
 const scripts = ['application/javascript', 'text/javascript'];
 const shell = new Map([
   ['./index.html', ['text/html']],
