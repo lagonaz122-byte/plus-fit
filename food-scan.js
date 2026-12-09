@@ -2,14 +2,11 @@
 
 (() => {
   const OFF_URL = 'https://world.openfoodfacts.org/api/v2/product/';
-  const GEMINI_API = {
-    name: 'Gemini API',
-    url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
-  };
-  const VERTEX_API = {
-    name: 'Vertex AI Express',
-    url: 'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent',
-  };
+  const FOOD_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash-lite'];
+  const FOOD_ENDPOINTS = [
+    { name: 'Gemini API', models: 'https://generativelanguage.googleapis.com/v1beta/models/' },
+    { name: 'Vertex AI Express', models: 'https://aiplatform.googleapis.com/v1/publishers/google/models/' },
+  ];
   const barcodeFormats = new Map([
     ['ean_13', 'EAN_13'], ['ean_8', 'EAN_8'], ['upc_a', 'UPC_A'],
     ['upc_e', 'UPC_E'], ['itf', 'ITF'], ['code_128', 'CODE_128'],
@@ -22,6 +19,7 @@
   const video = $('#barcode-video');
   const photoDialog = $('#food-photo-dialog');
   const photoStatus = $('#food-photo-status');
+  const photoDetails = $('#food-photo-details');
   const photoForm = $('#food-photo-result');
   const photoFile = $('#food-photo-file');
   const keyForm = $('#gemini-key-form');
@@ -472,12 +470,17 @@
   function parseGemini(response) {
     const parts = response?.candidates?.[0]?.content?.parts;
     if (!Array.isArray(parts)) throw new Error('Сервис вернул пустой результат.');
-    const data = JSON.parse(parts.filter(part => !part.thought && typeof part.text === 'string')
-      .map(part => part.text).join(''));
+    const text = parts.filter(part => !part.thought && typeof part.text === 'string')
+      .map(part => part.text).join('').trim();
+    const fenced = /^(`{3,}|~{3,})(?:json)?\s*([\s\S]*?)\s*\1$/i.exec(text);
+    const inline = /^`([\s\S]+)`$/.exec(text);
+    const data = JSON.parse(fenced?.[2] ?? inline?.[1] ?? text);
     if (!numberIn(data?.calories, 0, 20000) || !numberIn(data?.protein, 0, 1000)) {
       throw new Error('В ответе отсутствует корректная оценка калорий или белка.');
     }
-    const food = { name: foodName(data.name), calories: Math.round(data.calories),
+    const food = { name: foodName(data.name),
+      details: typeof data.details === 'string' ? data.details.trim().slice(0, 400) : '',
+      calories: Math.round(data.calories),
       protein: Math.round(data.protein * 100) / 100 };
     if (!validFoodName(food.name) || !validFood(food)) throw new Error('В ответе отсутствует название блюда.');
     return food;
@@ -496,27 +499,37 @@
 
   async function requestFoodEstimate(data, key, controller) {
     const apiKey = key.trim();
-    const endpoints = apiKey.startsWith('AQ.') ? [VERTEX_API, GEMINI_API] : [GEMINI_API, VERTEX_API];
+    const query = ':generateContent?key=' + encodeURIComponent(apiKey);
     const options = {
       method: 'POST',
       redirect: 'error',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        systemInstruction: { parts: [{ text: [
+          'Визуально оцени размер всей видимой съедобной порции на тарелке. Используй тарелку и знакомые предметы как ориентиры, учитывая ракурс и толщину слоя.',
+          'Определи основные видимые компоненты и прикинь вес каждого в граммах. Не включай посуду и несъедобные части. Отмечай неуверенность в составе или масштабе.',
+          'Оцени суммарные калории и белок всей порции, а не значения на 100 г.',
+          'Верни только JSON: {"name":"Краткое название блюда на русском","details":"Состав и примерный вес компонентов и всей порции в граммах","calories":число,"protein":число}.',
+          'Калории укажи в ккал, белок в граммах. Не добавляй Markdown или текст за пределами JSON.',
+        ].join(' ') }] },
         contents: [{ role: 'user', parts: [
-          { text: 'Оцени всю видимую порцию блюда по фото. Верни строго JSON с полями name (название по-русски), calories (ккал), protein (граммы белка). Калории и белок укажи числами.' },
+          { text: 'Оцени порцию на этом фото.' },
           { inlineData: { mimeType: 'image/jpeg', data } },
         ] }],
         generationConfig: { responseMimeType: 'application/json' },
       }),
     };
     const errors = [];
-    for (const endpoint of endpoints) {
-      try {
-        const response = await fetchJson(endpoint.url + '?key=' + encodeURIComponent(apiKey), options, 35000, controller);
-        return parseGemini(response);
-      } catch (error) {
-        if (controller.signal.aborted) throw error;
-        errors.push(endpoint.name + ' · ' + geminiError(error, apiKey));
+    for (const endpoint of FOOD_ENDPOINTS) {
+      for (const model of FOOD_MODELS) {
+        try {
+          const response = await fetchJson(endpoint.models + model + query, options, 35000, controller);
+          return parseGemini(response);
+        } catch (error) {
+          if (controller.signal.aborted) throw error;
+          errors.push(endpoint.name + ' · ' + model + ' · ' + geminiError(error, apiKey));
+          if (error.status !== 404) break;
+        }
       }
     }
     throw new Error(errors.join('\n'));
@@ -532,6 +545,8 @@
     photoRequest = request;
     photoForm.reset();
     photoForm.hidden = true;
+    photoDetails.textContent = '';
+    photoDetails.hidden = true;
     formError(photoForm);
     $('#retry-food-photo').hidden = true;
     $('#food-photo-settings').hidden = true;
@@ -553,6 +568,8 @@
       const food = await requestFoodEstimate(data, key, request);
       if (photoRequest !== request || !photoDialog.open) return;
       fillForm(photoForm, food);
+      photoDetails.textContent = food.details;
+      photoDetails.hidden = !food.details;
       photoStatus.textContent = 'Это оценка по фото. Уточните порцию и значения перед записью.';
       photoForm.hidden = false;
     } catch (error) {
