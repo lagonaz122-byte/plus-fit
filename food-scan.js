@@ -1,7 +1,11 @@
 'use strict';
 
 (() => {
+  if (window.top !== window.self) return;
+
   const OFF_URL = 'https://world.openfoodfacts.org/api/v2/product/';
+  const MAX_RESPONSE_BYTES = 512 * 1024;
+  const MAX_AI_INGREDIENTS = 100;
   const FOOD_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash-lite'];
   const FOOD_ENDPOINTS = [
     { name: 'Gemini API', models: 'https://generativelanguage.googleapis.com/v1beta/models/' },
@@ -69,6 +73,37 @@
     return typeof value === 'string' ? value.trim().slice(0, 80) : '';
   }
 
+  async function readApiJson(response) {
+    const tooLarge = () => new Error('Сервис вернул слишком большой ответ.');
+    if (Number(response.headers.get('content-length')) > MAX_RESPONSE_BYTES) {
+      if (response.body) void response.body.cancel().catch(() => {});
+      throw tooLarge();
+    }
+    if (!response.body?.getReader) {
+      const bytes = await response.arrayBuffer();
+      if (bytes.byteLength > MAX_RESPONSE_BYTES) throw tooLarge();
+      return JSON.parse(new TextDecoder().decode(bytes));
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let bytes = 0;
+    let text = '';
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return JSON.parse(text + decoder.decode());
+        bytes += value.byteLength;
+        if (bytes > MAX_RESPONSE_BYTES) {
+          void reader.cancel().catch(() => {});
+          throw tooLarge();
+        }
+        text += decoder.decode(value, { stream: true });
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
   async function fetchJson(url, options, timeout, controller) {
     if (controller.signal.aborted) throw new DOMException('Request cancelled', 'AbortError');
     const attempt = new AbortController();
@@ -77,15 +112,15 @@
     const timer = setTimeout(cancel, timeout);
     try {
       const response = await fetch(url, { ...options, signal: attempt.signal, credentials: 'omit',
-        cache: 'no-store', referrerPolicy: 'no-referrer' });
+        cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer' });
       if (!response.ok) {
-        const data = await response.json().catch(() => null);
+        const data = await readApiJson(response).catch(() => null);
         const message = typeof data?.error?.message === 'string' ? data.error.message.trim() : '';
         const error = new Error(message || response.statusText || 'Сервис вернул ошибку без описания.');
         error.status = response.status;
         throw error;
       }
-      return await response.json();
+      return await readApiJson(response);
     } finally {
       clearTimeout(timer);
       controller.signal.removeEventListener('abort', cancel);
@@ -147,6 +182,7 @@
       // @zxing/library 0.23.0, Apache-2.0. See ./vendor/zxing.LICENSE.
       const script = document.createElement('script');
       script.src = './vendor/zxing.min.js';
+      script.integrity = 'sha384-0ASr5PEWAMtTnWsn0PzKmioHVDA4+QqFiJr94io/0DCrGP6E1gRAmbO6O8y5WZW9';
       zxingBundle = new Promise((resolve, reject) => {
         script.onload = () => window.ZXing?.MultiFormatReader ? resolve(window.ZXing) : reject(new Error('ZXing'));
         script.onerror = () => reject(new Error('ZXing'));
@@ -464,7 +500,7 @@
   function parseGemini(response) {
     const parts = response?.candidates?.[0]?.content?.parts;
     if (!Array.isArray(parts)) throw new Error('Сервис вернул пустой результат.');
-    const text = parts.filter(part => !part.thought && typeof part.text === 'string')
+    const text = parts.filter(part => !part?.thought && typeof part?.text === 'string')
       .map(part => part.text).join('').trim();
     const fenced = /^(`{3,}|~{3,})(?:json)?\s*([\s\S]*?)\s*\1$/i.exec(text);
     const inline = /^`([\s\S]+)`$/.exec(text);
@@ -472,6 +508,7 @@
     const name = foodName(data?.name);
     if (!validFoodName(name)) throw new Error('В ответе отсутствует название блюда.');
     if (Array.isArray(data.items)) {
+      if (data.items.length > MAX_AI_INGREDIENTS) throw new Error('Оценка содержит слишком много ингредиентов.');
       const items = data.items.map(item => {
         const ingredientName = foodName(item?.name);
         if (!validFoodName(ingredientName) || !numberIn(item.grams, 0, 100000) ||
@@ -577,7 +614,7 @@
   function geminiError(error, key) {
     const message = String(error.message || '')
       .replaceAll(encodeURIComponent(key), '[ключ скрыт]')
-      .replaceAll(key, '[ключ скрыт]');
+      .replaceAll(key, '[ключ скрыт]').slice(0, 350);
     if (error.status) return 'Ошибка ' + error.status + ': ' + message;
     if (error.name === 'AbortError') return 'Истекло время ожидания ответа.';
     if (error.name === 'SyntaxError') return 'Сервис вернул некорректный JSON.';
@@ -587,7 +624,6 @@
 
   async function requestFoodEstimate(source, data, key, controller) {
     const apiKey = key.trim();
-    const query = ':generateContent?key=' + encodeURIComponent(apiKey);
     const instructions = source === 'photo' ? [
       'Визуально оцени размер всей видимой съедобной порции на тарелке. Используй тарелку и знакомые предметы как ориентиры, учитывая ракурс и толщину слоя.',
       'Выдели отдельные видимые ингредиенты. Оцени вес каждого ингредиента в граммах для показанной порции, а также его калорийность в ккал и белок в граммах на 100 г в готовом виде.',
@@ -602,8 +638,7 @@
       : [{ text: data }];
     const options = {
       method: 'POST',
-      redirect: 'error',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: [
           ...instructions,
@@ -618,7 +653,7 @@
     for (const endpoint of FOOD_ENDPOINTS) {
       for (const model of FOOD_MODELS) {
         try {
-          const response = await fetchJson(endpoint.models + model + query, options, 35000, controller);
+          const response = await fetchJson(endpoint.models + model + ':generateContent', options, 35000, controller);
           return parseGemini(response);
         } catch (error) {
           if (controller.signal.aborted) throw error;
@@ -646,7 +681,8 @@
           const image = await loadImageElement(input);
           if (foodRequest !== request || !photoDialog.open) return;
           data = encodeImageJpeg(image, 800, .7, '#fff').slice(JPEG_DATA_PREFIX.length);
-        } catch {
+        } catch (error) {
+          if (error instanceof RangeError) throw error;
           throw new Error('Не удалось открыть фото. Попробуйте другое изображение, например JPEG или PNG.');
         }
         photoStatus.textContent = estimating;
@@ -759,7 +795,9 @@
   });
 
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden || !cameraRun) return;
+    if (!document.hidden) return;
+    hideKey();
+    if (!cameraRun) return;
     stopCamera();
     barcodeStatus.textContent = 'Камера остановлена. Включите её снова или введите цифры.';
   });

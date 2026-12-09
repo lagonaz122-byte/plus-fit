@@ -26,6 +26,9 @@ const GEMINI_KEY_STORAGE = 'plusfit_gemini_key';
 const BAKI_BG_KEY = 'plusfit_baki_bg';
 const BAKI_BG_MAX_LENGTH = 150_000;
 const JPEG_DATA_PREFIX = 'data:image/jpeg;base64,';
+const MAX_IMAGE_BYTES = 64 * 1024 * 1024;
+const MAX_IMAGE_PIXELS = 64_000_000;
+const MAX_BACKUP_BYTES = 5 * 1024 * 1024;
 const DRAFT_KEY = 'plus-fit:drafts:v1';
 const HOUR = 60 * 60 * 1000;
 const MAX_EXERCISE_LENGTH = 80;
@@ -528,11 +531,13 @@ let wakeRequest;
 let audioContext;
 let pendingBeep = 0;
 let importedState;
+let importRequest = 0;
 let checkInOpen = false;
 let recordBadgeExercise = null;
 let backgroundRequest = 0;
 let highlightedSet = null;
 let workoutRecap;
+let sessionToCancel = null;
 const CHARTS = {
   weight: ['Вес тела', 'кг'],
   tonnage: ['Силовой тоннаж', 'кг'],
@@ -703,6 +708,7 @@ function displayBakiBackground(source) {
 }
 
 async function loadImageElement(file) {
+  if (file.size > MAX_IMAGE_BYTES) throw new RangeError('Фото больше 64 МБ. Выберите файл меньшего размера.');
   const heifExtension = file.name?.match(/\.(heic|heif)$/i);
   const blob = heifExtension && (!file.type || file.type === 'application/octet-stream')
     ? new Blob([file], { type: 'image/' + heifExtension[1].toLowerCase() }) : file;
@@ -716,21 +722,28 @@ async function loadImageElement(file) {
     image.src = source;
   });
   let url;
+  let image;
   try {
     url = URL.createObjectURL(blob);
-    return await decode(url);
+    image = await decode(url);
   } catch {
     // The photo picker can deliver a file that only works after it is read.
   } finally {
     if (url) URL.revokeObjectURL(url);
   }
-  const data = await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = reader.onabort = () => reject(reader.error ?? new Error('Image read failed'));
-    reader.readAsDataURL(blob);
-  });
-  return decode(data);
+  if (!image) {
+    const data = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reader.onabort = () => reject(reader.error ?? new Error('Image read failed'));
+      reader.readAsDataURL(blob);
+    });
+    image = await decode(data);
+  }
+  if (image.naturalWidth * image.naturalHeight > MAX_IMAGE_PIXELS) {
+    throw new RangeError('Разрешение фото превышает 64 Мп. Выберите изображение меньшего размера.');
+  }
+  return image;
 }
 
 function encodeImageJpeg(image, maxSide, quality, background, maxLength = Infinity) {
@@ -777,8 +790,9 @@ async function saveBakiBackground(file) {
     const image = await loadImageElement(file);
     if (request !== backgroundRequest) return;
     encoded = encodeImageJpeg(image, 900, .65, '#070709', BAKI_BG_MAX_LENGTH);
-  } catch {
-    if (request === backgroundRequest) status.textContent = 'Не удалось открыть изображение. Попробуйте JPEG или PNG.';
+  } catch (error) {
+    if (request === backgroundRequest) status.textContent = error instanceof RangeError ? error.message
+      : 'Не удалось открыть изображение. Попробуйте JPEG или PNG.';
     return;
   }
   if (request !== backgroundRequest) return;
@@ -1291,6 +1305,7 @@ function renderTraining() {
   const active = state.active;
   $('#training-empty').hidden = !!active;
   $('#training-active').hidden = !active;
+  $('#cancel-workout-top').hidden = !active;
   $('#training-summary').textContent = active ? 'Начало в ' + timeLabel.format(active.startedAt)
     : 'Подходы по мышечным группам и отдых между ними.';
   if (!active) return;
@@ -1637,19 +1652,26 @@ function renderProgress() {
   const goal = state.profile?.goal ?? 'maintain';
   $('#weekly-description').textContent = goalPlan(goal).label + ' · приоритет '
     + rangeText(priorityVolume(goal)) + ' рабочих подходов.';
-  $('#weekly-list').innerHTML = '<div class="weekly">' + groups.map(([group, name]) => {
+  const volume = groups.map(([group, name]) => {
     const count = weekly.get(group) ?? 0;
     const { low, high, target, priority } = volumeGoal(state.profile, group);
+    return { name, count, low, high, target, priority };
+  });
+  const weeklyList = $('#weekly-list');
+  weeklyList.innerHTML = '<div class="weekly">' + volume.map(({ name, count, low, high, target, priority }) => {
     const band = count < low ? 'low' : count > high ? 'high' : '';
     const completed = count >= target;
     return '<div class="weekly-line goal-track' + (completed ? ' goal-done' : '') + '"><div class="weekly-label"><strong>' + name
       + (priority ? ' <span class="badge priority">Приоритет</span>' : '') + '</strong>'
       + '<span class="badge ' + band + '">' + count + '/' + target + ' · ' + low + '–' + high + '</span></div>'
-      + '<div class="weekly-rail" aria-hidden="true" style="--goal-start:' + low / high * 100
-      + '%"><span class="weekly-fill ' + band + '" style="width:'
-      + Math.min(100, count / high * 100) + '%"></span></div>'
+      + '<div class="weekly-rail" aria-hidden="true"><span class="weekly-fill ' + band + '"></span></div>'
       + (completed ? '<span class="completion-label">' + completionCheck() + 'Цель выполнена</span>' : '') + '</div>';
   }).join('') + '</div>';
+  weeklyList.querySelectorAll('.weekly-rail').forEach((rail, index) => {
+    const { count, low, high } = volume[index];
+    rail.style.setProperty('--goal-start', (low / high * 100) + '%');
+    rail.firstElementChild.style.width = Math.min(100, count / high * 100) + '%';
+  });
 
   renderAnalytics(rows);
 }
@@ -1954,6 +1976,46 @@ function finishTraining() {
   showWorkoutRecap(recap);
 }
 
+function cancelTraining(session, confirmed = false) {
+  if (!session || state.active?.id !== session) return;
+  const original = state;
+  let needsConfirmation = false;
+  if (!commit(latest => {
+    if (latest.active?.id !== session) return null;
+    const sets = latest.sets.filter(row => row.session !== session);
+    const confirmedSets = latest.sets.length - sets.length;
+    if (!confirmed && confirmedSets > 0) {
+      needsConfirmation = true;
+      return null;
+    }
+    // Disable draft writes before removing the draft from shared storage.
+    state = { ...original, active: null };
+    return { ...latest, active: null, sets };
+  })) {
+    state = original;
+    if (needsConfirmation) {
+      const dialog = $('#cancel-workout-confirm');
+      sessionToCancel = session;
+      dialog.returnValue = 'continue';
+      if (!dialog.open) dialog.showModal();
+    }
+    return;
+  }
+
+  const form = $('#set-form');
+  form.reset();
+  formError(form);
+  clearDraft(form);
+  highlightedSet = null;
+  recordBadgeExercise = null;
+  pendingBeep = 0;
+  showWarmUp(false);
+  renderTimer();
+  updateWakeLock();
+  show('training', true);
+  toast('Тренировка отменена');
+}
+
 function setShortWorkout(enabled) {
   const session = state.active?.id;
   if (!session) return;
@@ -2101,6 +2163,7 @@ async function notifyRestFinished(session) {
   if (!notificationsAvailable() || Notification.permission !== 'granted') return;
   try {
     const worker = registration || await navigator.serviceWorker.getRegistration();
+    if (state.active?.id !== session) return;
     await worker?.showNotification('Отдых завершён — пора делать подход!', {
       icon: './icon-192.png', tag: 'plus-fit-rest-' + session,
     });
@@ -2153,9 +2216,15 @@ function exportData() {
 
 async function prepareImport(file) {
   if (!file) return;
+  const request = ++importRequest;
+  if (file.size > MAX_BACKUP_BYTES) {
+    toast('Резервная копия больше 5 МБ.');
+    return;
+  }
   try {
-    if (file.size > 5 * 1024 * 1024) throw new Error();
-    const candidate = stateWithDefaults(JSON.parse(await file.text()));
+    const content = await file.text();
+    if (request !== importRequest) return;
+    const candidate = stateWithDefaults(JSON.parse(content));
     const dialog = $('#import-confirm');
     if (typeof dialog.showModal === 'function') {
       importedState = candidate;
@@ -2165,7 +2234,7 @@ async function prepareImport(file) {
       applyImport(candidate);
     }
   } catch {
-    toast('Не удалось импортировать. Выберите действительную копию Plus Fit в JSON.');
+    if (request === importRequest) toast('Не удалось импортировать. Выберите действительную копию Plus Fit в JSON.');
   }
 }
 
@@ -2238,7 +2307,8 @@ function onStorage(event) {
   }
   if (event.key !== STORAGE_KEY && event.key !== null) return;
   try {
-    const latest = event.newValue ? stateWithDefaults(JSON.parse(event.newValue)) : emptyState();
+    const raw = localStorage.getItem(STORAGE_KEY);
+    const latest = raw ? stateWithDefaults(JSON.parse(raw)) : emptyState();
     const profileChanged = JSON.stringify(latest.profile) !== JSON.stringify(state.profile);
     state = latest;
     storageDamaged = false;
@@ -2261,6 +2331,7 @@ function onClick(event) {
   switch (action) {
     case 'start': startTraining(); break;
     case 'finish': finishTraining(); break;
+    case 'cancel-workout': cancelTraining(state.active?.id); break;
     case 'copy-recap': void copyWorkoutRecap(); break;
     case 'go-weigh': openQuickWeigh(); break;
     case 'close-weigh': $('#quick-weigh').close(); break;
@@ -2425,59 +2496,69 @@ function becameVisible() {
   render();
 }
 
-bindImagePicker($('#baki-background-file'), saveBakiBackground);
-$('#baki-background-thumbnail').addEventListener('error', ({ target }) => {
-  if (target.hasAttribute('src') && !target.naturalWidth) displayBakiBackground('');
-});
-loadState();
-loadDrafts();
-restoreTrainingDraft();
-refreshProfileForm();
-setTheme();
-fillForm($('#nutrition-form'), drafts['nutrition-form'] || {});
-for (const formId of ['preset-form', 'steps-form', 'cardio-form', 'weigh-in-form']) fillForm($('#' + formId), drafts[formId] || {});
-installAppleIcon();
-show(state.active ? 'training' : tab);
-tick();
-updateWakeLock();
-registerWorker();
+if (window.top === window.self) {
+  bindImagePicker($('#baki-background-file'), saveBakiBackground);
+  $('#baki-background-thumbnail').addEventListener('error', ({ target }) => {
+    if (target.hasAttribute('src') && !target.naturalWidth) displayBakiBackground('');
+  });
+  loadState();
+  loadDrafts();
+  restoreTrainingDraft();
+  refreshProfileForm();
+  setTheme();
+  fillForm($('#nutrition-form'), drafts['nutrition-form'] || {});
+  for (const formId of ['preset-form', 'steps-form', 'cardio-form', 'weigh-in-form']) fillForm($('#' + formId), drafts[formId] || {});
+  installAppleIcon();
+  show(state.active ? 'training' : tab);
+  tick();
+  updateWakeLock();
+  registerWorker();
 
-document.addEventListener('click', onClick);
-document.addEventListener('change', onChange);
-document.addEventListener('submit', onSubmit);
-$('#workout-recap').addEventListener('close', ({ target }) => {
-  if (!target.open) workoutRecap = undefined;
-});
-$('#training-exercise').addEventListener('blur', ({ target }) => selectTrainingExercise(target.value));
-$('#training-exercise').addEventListener('keydown', event => {
-  if (event.key === 'Enter' && !event.isComposing) {
-    event.preventDefault();
-    event.target.blur();
-  }
-});
-document.addEventListener('input', ({ target }) => {
-  if (target.form?.hasAttribute('data-food-scan')) return;
-  if (target.form?.id === 'cardio-form' && target.name === 'minutes') updateCardioEstimate(target.form);
-  if (target.form?.id === 'set-form') {
-    saveSetDraft(target.form);
-    if (target.name === 'weight') renderWarmUp();
-  } else if (target.form?.id && target.form.id !== 'quick-weigh-form') saveDraft(target.form);
-  if (target.id === 'group-note' && state.active) {
-    const group = $('#set-form').elements.group.value;
-    const slot = exerciseSlot(group, state.active.draft?.exercises?.[group]);
-    const note = target.value.slice(0, MAX_NOTE_LENGTH);
-    if (GROUP_NAMES.has(group)) commit(latest => ({ ...latest, notes: { ...latest.notes, [slot]: note } }));
-  }
-});
-document.addEventListener('pointerdown', () => unlockAudio(true), { passive: true });
-document.addEventListener('keydown', () => unlockAudio(true));
-document.addEventListener('visibilitychange', becameVisible);
-window.addEventListener('pageshow', becameVisible);
-window.addEventListener('online', () => checkRelease(true));
-window.addEventListener('storage', onStorage);
-themeMedia.addEventListener('change', setTheme);
-$('#import-confirm').addEventListener('close', event => {
-  if (event.target.returnValue === 'replace' && importedState) applyImport(importedState);
-  importedState = undefined;
-});
-setInterval(() => { if (!document.hidden) tick(); }, 500);
+  document.addEventListener('click', onClick);
+  document.addEventListener('change', onChange);
+  document.addEventListener('submit', onSubmit);
+  $('#workout-recap').addEventListener('close', ({ target }) => {
+    if (!target.open) workoutRecap = undefined;
+  });
+  $('#cancel-workout-confirm').addEventListener('close', ({ target }) => {
+    if (target.open) return;
+    const session = sessionToCancel;
+    sessionToCancel = null;
+    if (target.returnValue === 'discard') cancelTraining(session, true);
+  });
+  $('#training-exercise').addEventListener('blur', ({ target }) => selectTrainingExercise(target.value));
+  $('#training-exercise').addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault();
+      event.target.blur();
+    }
+  });
+  document.addEventListener('input', ({ target }) => {
+    if (target.form?.hasAttribute('data-food-scan')) return;
+    if (target.form?.id === 'cardio-form' && target.name === 'minutes') updateCardioEstimate(target.form);
+    if (target.form?.id === 'set-form') {
+      saveSetDraft(target.form);
+      if (target.name === 'weight') renderWarmUp();
+    } else if (target.form?.id && target.form.id !== 'quick-weigh-form') saveDraft(target.form);
+    if (target.id === 'group-note' && state.active) {
+      const group = $('#set-form').elements.group.value;
+      const slot = exerciseSlot(group, state.active.draft?.exercises?.[group]);
+      const note = target.value.slice(0, MAX_NOTE_LENGTH);
+      if (GROUP_NAMES.has(group)) commit(latest => ({ ...latest, notes: { ...latest.notes, [slot]: note } }));
+    }
+  });
+  document.addEventListener('pointerdown', () => unlockAudio(true), { passive: true });
+  document.addEventListener('keydown', () => unlockAudio(true));
+  document.addEventListener('visibilitychange', becameVisible);
+  window.addEventListener('pageshow', becameVisible);
+  window.addEventListener('online', () => checkRelease(true));
+  window.addEventListener('storage', onStorage);
+  themeMedia.addEventListener('change', setTheme);
+  $('#import-confirm').addEventListener('close', event => {
+    if (event.target.returnValue === 'replace' && importedState) applyImport(importedState);
+    importedState = undefined;
+  });
+  setInterval(() => { if (!document.hidden) tick(); }, 500);
+} else {
+  $('#embedded-notice').hidden = false;
+}

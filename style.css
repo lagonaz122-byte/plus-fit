@@ -91,6 +91,12 @@ h3 { font-size: .96rem; line-height: 1.25; }
 .page-heading { display: grid; gap: 6px; margin: 8px 0 16px; }
 .page-heading p, .subtle, .section-head p, .calendar-head p, .empty-stack p { color: var(--muted); font-size: .9rem; }
 .page-heading p { max-width: 45ch; }
+.training-summary-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.training-summary-row .button.cancel-workout-pill {
+  flex: none; min-height: 36px; padding: 0 14px; border-radius: 999px;
+  border-color: var(--line); font-size: 14px;
+}
+.workout-end-actions { display: grid; gap: 7px; }
 .screen { animation: appear .18s ease-out; }
 @keyframes appear { from { opacity: .35; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
 
@@ -269,6 +275,9 @@ dialog { width: min(390px, calc(100% - 32px)); border: 1px solid var(--line); bo
 dialog p { color: var(--muted); margin: 7px 0 14px; font-size: .92rem; }
 dialog::backdrop { background: rgb(20 23 34 / .55); }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 6px; }
+@media (max-width: 365px) {
+  #cancel-workout-confirm .dialog-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
+}
 .recap-dialog { max-height: calc(100dvh - var(--top) - var(--bottom) - 24px); overflow-y: auto; }
 .recap-heading { display: flex; align-items: center; gap: 9px; }
 .recap-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin: 14px 0 0; }

@@ -1,17 +1,39 @@
 'use strict';
 
-const CACHE_PREFIX = 'plus-fit-shell-';
-const CACHE_NAME = CACHE_PREFIX + 'v17';
 const SCOPE = new URL(self.registration.scope);
-const files = ['./index.html', './style.css', './app.js', './food-scan.js', './vendor/zxing.min.js', './manifest.json',
-  './icon-180.png', './icon-192.png', './icon-512.png'];
-const shell = new Set(files.map(path => new URL(path, SCOPE).pathname));
+const CACHE_PREFIX = 'plus-fit-shell:' + SCOPE.pathname + ':';
+const CACHE_NAME = CACHE_PREFIX + 'v19';
+const scripts = ['application/javascript', 'text/javascript'];
+const shell = new Map([
+  ['./index.html', ['text/html']],
+  ['./style.css', ['text/css']],
+  ['./app.js', scripts],
+  ['./food-scan.js', scripts],
+  ['./vendor/zxing.min.js', scripts],
+  ['./manifest.json', ['application/json', 'application/manifest+json']],
+  ['./icon-180.png', ['image/png']],
+  ['./icon-192.png', ['image/png']],
+  ['./icon-512.png', ['image/png']],
+].map(([path, types]) => [new URL(path, SCOPE).href, types]));
 const index = new URL('./index.html', SCOPE).href;
+
+function validShellResponse(response, key) {
+  const type = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+  return response.status === 200 && !response.redirected && response.url === key && shell.get(key).includes(type);
+}
+
+async function fetchShell(key, cache, signal) {
+  const response = await fetch(key, { cache, signal, mode: 'same-origin', credentials: 'omit',
+    redirect: 'error', referrerPolicy: 'no-referrer' });
+  if (!validShellResponse(response, key)) throw new Error('Invalid app shell response');
+  return response;
+}
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
+    const assets = await Promise.all([...shell.keys()].map(async key => [key, await fetchShell(key, 'reload')]));
     const cache = await caches.open(CACHE_NAME);
-    await cache.addAll(files.map(path => new Request(new URL(path, SCOPE), { cache: 'reload' })));
+    await Promise.all(assets.map(([key, response]) => cache.put(key, response)));
     await self.skipWaiting();
   })());
 });
@@ -25,19 +47,17 @@ self.addEventListener('activate', event => {
   })());
 });
 
-async function networkFirst(request, key) {
+async function networkFirst(key) {
   const cache = await caches.open(CACHE_NAME).catch(() => null);
   const abort = new AbortController();
   const timeout = setTimeout(() => abort.abort(), 4500);
   try {
-    const response = await fetch(request, { cache: 'no-cache', signal: abort.signal });
-    if (response.ok) {
-      if (cache) await cache.put(key, response.clone()).catch(() => {});
-      return response;
-    }
-    return (await cache?.match(key)) || response;
+    const response = await fetchShell(key, 'no-cache', abort.signal);
+    if (cache) await cache.put(key, response.clone()).catch(() => {});
+    return response;
   } catch {
-    return (await cache?.match(key)) || Response.error();
+    const response = await cache?.match(key);
+    return response && validShellResponse(response, key) ? response : Response.error();
   } finally {
     clearTimeout(timeout);
   }
@@ -49,9 +69,10 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET' || url.origin !== SCOPE.origin) return;
   if (request.mode === 'navigate' &&
       (url.pathname === SCOPE.pathname || url.pathname === new URL(index).pathname)) {
-    event.respondWith(networkFirst(request, index));
-  } else if (shell.has(url.pathname)) {
-    event.respondWith(networkFirst(request, new URL(url.pathname, url.origin).href));
+    event.respondWith(networkFirst(index));
+  } else {
+    const key = new URL(url.pathname, url.origin).href;
+    if (shell.has(key)) event.respondWith(networkFirst(key));
   }
 });
 
