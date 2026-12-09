@@ -1058,13 +1058,13 @@ function renderSessionPlan(group, volume) {
   const shortWorkout = state.active.shortWorkout === true;
   const target = sessionSetTarget(weeklyTarget, volume.before.get(group) ?? 0, priority, shortWorkout);
   const weeklyCount = volume.weekly.get(group) ?? 0;
-  const label = $('#session-plan-count');
-  const summary = 'Сегодня: ' + completed + ' / ' + target + ' подх.';
-  if (label.textContent !== summary) label.textContent = summary;
+  const sets = $('#session-plan-sets');
+  const count = completed + ' / ' + target;
+  if (sets.textContent !== count) sets.textContent = count;
   $('#session-plan-week').textContent = 'За неделю: ' + weeklyCount + ' / ' + weeklyTarget + ' подх.';
   const meter = $('#session-plan-meter');
   setMeter(meter, target ? completed : 1, target || 1);
-  meter.classList.toggle('is-complete', completed >= target);
+  meter.closest('.session-plan').classList.toggle('is-complete', completed >= target);
   $('#short-workout').checked = shortWorkout;
   $('#short-workout-hint').hidden = !shortWorkout;
   $('#session-plan-met').hidden = target > 0;

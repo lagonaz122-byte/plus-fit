@@ -379,8 +379,21 @@ dialog::backdrop { background: rgb(20 23 34 / .55); }
 .group-chip strong { font-size: .79rem; }
 .group-chip small { font-weight: 650; color: var(--muted); font-variant-numeric: tabular-nums; }
 .group-chip[aria-pressed="true"] { border-color: var(--blue); background: var(--blue-soft); color: var(--blue); }
-.session-plan { display: grid; gap: 5px; padding: 11px 12px; }
-.session-plan h2 { font-size: .88rem; }
+.session-plan {
+  --session-plan-accent: #3B82F6;
+  --session-plan-number: #FFFFFF;
+  --session-plan-muted: #9CA3AF;
+  --session-plan-done: #10B981;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; padding: 11px 12px;
+  transition: border-color .2s ease, box-shadow .2s ease;
+}
+[data-theme="light"] .session-plan { --session-plan-number: #0F172A; }
+[data-theme="baki"] .session-plan { --session-plan-accent: #F97316; }
+.session-plan.is-complete { border-color: var(--session-plan-done); box-shadow: 0 0 14px rgb(16 185 129 / .16); }
+.session-plan-heading > h2#session-plan-title {
+  color: var(--session-plan-muted); font-size: 12px; font-weight: 700;
+  letter-spacing: .05em; text-transform: uppercase;
+}
 .session-plan-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 7px; }
 .short-workout-pill { position: relative; display: inline-flex; cursor: pointer; }
 .short-workout-pill input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
@@ -390,10 +403,17 @@ dialog::backdrop { background: rgb(20 23 34 / .55); }
 }
 .short-workout-pill input:checked + span { color: var(--blue); background: var(--blue-soft); border-color: var(--blue); }
 .short-workout-pill input:focus-visible + span { outline: 2px solid var(--blue); outline-offset: -2px; }
-.session-plan-summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 3px 8px; }
-.session-plan-summary strong { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.session-plan-count {
+  font-size: clamp(28px, 8vw, 32px); font-weight: 800; line-height: 1.15;
+  letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.session-plan-today { color: var(--session-plan-accent); }
+.session-plan-count strong { color: var(--session-plan-number); font-size: clamp(32px, 8.5vw, 34px); font-weight: inherit; }
+.session-plan-unit { color: var(--session-plan-muted); font-size: 17px; font-weight: 600; }
 .session-plan :is(.subtle, .session-plan-tip) { font-size: .77rem; }
-.session-plan .meter.is-complete { color: #10B981; }
+.session-plan .meter { height: 6px; color: var(--session-plan-accent); }
+.session-plan :is(.session-plan-today, .session-plan-count strong, .meter) { transition: color .2s ease; }
+.session-plan.is-complete :is(.session-plan-today, .session-plan-count strong, .meter) { color: var(--session-plan-done); }
 .session-plan-tip { color: var(--orange); background: var(--orange-soft); border-radius: 8px; padding: 6px 8px; }
 .exercise-picker { min-width: 0; padding: 10px 12px 4px; }
 .exercise-picker input { font-size: 16px; }
@@ -661,8 +681,8 @@ body.with-rest-timer .toast { bottom: calc(100% + 59px); }
 [data-theme="baki"] .goal-done .steps-progress::-webkit-progress-value { background: var(--green); }
 [data-theme="baki"] .goal-done .meter::-moz-progress-bar,
 [data-theme="baki"] .goal-done .steps-progress::-moz-progress-bar { background: var(--green); }
-[data-theme="baki"] .session-plan .is-complete::-webkit-progress-value { background: #10B981; }
-[data-theme="baki"] .session-plan .is-complete::-moz-progress-bar { background: #10B981; }
+[data-theme="baki"] .session-plan .meter::-webkit-progress-value { background: currentColor; }
+[data-theme="baki"] .session-plan .meter::-moz-progress-bar { background: currentColor; }
 
 .arena-ring { display: none; }
 [data-theme="baki"] .arena-ring {
