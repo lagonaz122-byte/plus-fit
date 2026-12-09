@@ -24,6 +24,7 @@ const TABS = ['today', 'training', 'progress', 'profile'];
 const STORAGE_KEY = 'plus-fit:v1';
 const GEMINI_KEY_STORAGE = 'plusfit_gemini_key';
 const BAKI_BG_KEY = 'plusfit_baki_bg';
+const BAKI_BG_MAX_LENGTH = 150_000;
 const JPEG_DATA_PREFIX = 'data:image/jpeg;base64,';
 const DRAFT_KEY = 'plus-fit:drafts:v1';
 const HOUR = 60 * 60 * 1000;
@@ -628,6 +629,9 @@ function renderBakiBackground() {
   const source = photo?.startsWith(JPEG_DATA_PREFIX) ? photo : null;
   if (preview.getAttribute('src') !== source) {
     preview.hidden = true;
+    const thumbnail = $('#baki-background-thumbnail');
+    thumbnail.hidden = true;
+    thumbnail.removeAttribute('src');
     $('#baki-fighter').hidden = false;
     if (source) preview.src = source;
     else preview.removeAttribute('src');
@@ -635,42 +639,81 @@ function renderBakiBackground() {
   $('[data-action="reset-baki-background"]').disabled = photo === null;
 }
 
-async function encodeBakiBackground(file) {
-  const url = URL.createObjectURL(file);
-  try {
+async function loadImageElement(file) {
+  const heifExtension = file.name?.match(/\.(heic|heif)$/i);
+  const blob = heifExtension && (!file.type || file.type === 'application/octet-stream')
+    ? new Blob([file], { type: 'image/' + heifExtension[1].toLowerCase() }) : file;
+  const decode = source => new Promise((resolve, reject) => {
     const image = new Image();
-    await new Promise((resolve, reject) => {
-      image.onload = resolve;
-      image.onerror = reject;
-      image.src = url;
-    });
-    const { naturalWidth: width, naturalHeight: height } = image;
-    if (!width || !height) throw new Error('Empty image');
-    const scale = Math.min(1, 1080 / Math.max(width, height));
-    const canvas = document.createElement('canvas');
+    image.onload = () => {
+      if (image.naturalWidth && image.naturalHeight) resolve(image);
+      else reject(new Error('Empty image'));
+    };
+    image.onerror = () => reject(new Error('Image decode failed'));
+    image.src = source;
+  });
+  let url;
+  try {
+    url = URL.createObjectURL(blob);
+    return await decode(url);
+  } catch {
+    // The photo picker can deliver a file that only works after it is read.
+  } finally {
+    if (url) URL.revokeObjectURL(url);
+  }
+  const data = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reader.onabort = () => reject(reader.error ?? new Error('Image read failed'));
+    reader.readAsDataURL(blob);
+  });
+  return decode(data);
+}
+
+function encodeImageJpeg(image, maxSide, quality, background, maxLength = Infinity) {
+  const { naturalWidth: width, naturalHeight: height } = image;
+  const longestSide = Math.max(width, height);
+  const canvas = document.createElement('canvas');
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Canvas unavailable');
+  for (let side = Math.min(maxSide, longestSide); side >= 1; side = Math.floor(side * .8)) {
+    const scale = side / longestSide;
     canvas.width = Math.max(1, Math.round(width * scale));
     canvas.height = Math.max(1, Math.round(height * scale));
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('Canvas unavailable');
-    context.fillStyle = '#070709';
+    context.fillStyle = background;
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const encoded = canvas.toDataURL('image/jpeg', 0.7);
+    const encoded = canvas.toDataURL('image/jpeg', quality);
     if (!encoded.startsWith(JPEG_DATA_PREFIX)) throw new Error('JPEG encoding failed');
-    return encoded;
-  } finally {
-    URL.revokeObjectURL(url);
+    if (encoded.length <= maxLength) return encoded;
   }
+  throw new Error('Image exceeds size limit');
+}
+
+function bindImagePicker(input, process) {
+  let selection = 0;
+  input.addEventListener('change', async () => {
+    const file = input.files[0];
+    if (!file) return;
+    const current = ++selection;
+    try {
+      await process(file);
+    } finally {
+      if (selection === current) input.value = '';
+    }
+  });
 }
 
 async function saveBakiBackground(file) {
   if (!file || state.settings.theme !== 'baki') return;
   const request = ++backgroundRequest;
   const status = $('#baki-background-status');
-  status.textContent = 'Готовим изображение…';
+  status.textContent = 'Обработка фото...';
   let encoded;
   try {
-    encoded = await encodeBakiBackground(file);
+    const image = await loadImageElement(file);
+    if (request !== backgroundRequest) return;
+    encoded = encodeImageJpeg(image, 900, .65, '#070709', BAKI_BG_MAX_LENGTH);
   } catch {
     if (request === backgroundRequest) status.textContent = 'Не удалось открыть изображение. Попробуйте JPEG или PNG.';
     return;
@@ -681,7 +724,7 @@ async function saveBakiBackground(file) {
     status.textContent = 'Фон сохранён на этом устройстве.';
     renderBakiBackground();
   } catch {
-    status.textContent = 'Не удалось сохранить фон. Проверьте свободное место в браузере.';
+    status.textContent = 'Не удалось сохранить фон. Возможно, хранилище браузера заполнено.';
   }
 }
 
@@ -2142,10 +2185,6 @@ function onChange(event) {
     const file = field.files[0];
     field.value = '';
     void prepareImport(file);
-  } else if (field.id === 'baki-background-file') {
-    const file = field.files[0];
-    field.value = '';
-    void saveBakiBackground(file);
   } else if (field.id === 'chart-group') {
     drafts.chartGroup = field.value;
     delete drafts.chartExercise;
@@ -2206,12 +2245,17 @@ function becameVisible() {
 }
 
 const bakiCustomImage = $('#baki-custom-image');
+bindImagePicker($('#baki-background-file'), saveBakiBackground);
 bakiCustomImage.addEventListener('load', () => {
   bakiCustomImage.hidden = false;
+  const thumbnail = $('#baki-background-thumbnail');
+  thumbnail.src = bakiCustomImage.src;
+  thumbnail.hidden = false;
   $('#baki-fighter').hidden = true;
 });
 bakiCustomImage.addEventListener('error', () => {
   bakiCustomImage.hidden = true;
+  $('#baki-background-thumbnail').hidden = true;
   $('#baki-fighter').hidden = false;
 });
 loadState();

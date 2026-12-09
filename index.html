@@ -360,9 +360,12 @@
             </div></fieldset>
             <div id="baki-background-controls" class="baki-background-controls" hidden>
               <button type="button" class="button secondary wide" data-action="pick-baki-background">Загрузить свой скрин на фон</button>
-              <input id="baki-background-file" type="file" accept="image/*" hidden>
-              <button type="button" class="button quiet wide" data-action="reset-baki-background" disabled>Сбросить фон</button>
+              <input id="baki-background-file" class="photo-file-input" type="file" accept="image/*" tabindex="-1" aria-label="Выбрать изображение для фона">
               <p id="baki-background-status" class="subtle" role="status"></p>
+              <div class="baki-background-preview">
+                <img id="baki-background-thumbnail" alt="Предпросмотр фона" width="72" height="48" hidden>
+                <button type="button" class="button quiet wide" data-action="reset-baki-background" disabled>Сбросить фон</button>
+              </div>
             </div>
             <label class="toggle"><span>Звук таймера</span><input id="sound" type="checkbox" role="switch"><span class="switch" aria-hidden="true"></span></label>
             <div class="notification-setting">
@@ -467,9 +470,10 @@
     <button type="button" id="another-barcode" class="button quiet wide" hidden>Другой штрих-код</button>
     <a class="scan-source" href="https://world.openfoodfacts.org/" target="_blank" rel="noopener noreferrer">Данные Open Food Facts</a>
   </dialog>
-  <input type="file" id="food-photo-file" accept="image/*" hidden>
+  <input type="file" id="food-photo-file" class="photo-file-input" accept="image/*" tabindex="-1" aria-label="Выбрать фото еды">
   <dialog id="food-photo-dialog" class="scan-dialog" aria-labelledby="food-photo-title">
     <div class="scan-heading"><h2 id="food-photo-title">Фото еды</h2><button type="button" class="button quiet square" id="close-food-photo" aria-label="Закрыть фото-скан"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button></div>
+    <input type="file" id="retry-food-photo-file" class="photo-file-input" accept="image/*" tabindex="-1" aria-label="Выбрать другое фото еды">
     <p id="food-photo-status" class="subtle" role="status"></p>
     <button type="button" id="food-photo-settings" class="button secondary wide" hidden>Открыть настройки ключа</button>
     <button type="button" id="retry-food-photo" class="button secondary wide" hidden>Выбрать другое фото</button>

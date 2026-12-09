@@ -26,6 +26,7 @@
   const photoIngredientList = $('#photo-ingredients');
   const photoIngredientTemplate = $('#photo-ingredient-template');
   const photoFile = $('#food-photo-file');
+  const retryPhotoFile = $('#retry-food-photo-file');
   const keyForm = $('#gemini-key-form');
   const keyInput = $('#gemini-key');
   const keyToggle = $('#gemini-key-toggle');
@@ -420,8 +421,8 @@
 
   function choosePhoto() {
     if (readKey()) {
-      photoFile.value = '';
-      photoFile.click();
+      const picker = photoDialog.open ? retryPhotoFile : photoFile;
+      picker.click();
       return;
     }
     photoForm.hidden = true;
@@ -429,47 +430,6 @@
     photoStatus.textContent = 'Добавьте бесплатный API-ключ Gemini в настройках профиля.';
     $('#food-photo-settings').hidden = false;
     if (!photoDialog.open) photoDialog.showModal();
-  }
-
-  function loadPhotoImage(url) {
-    return new Promise((resolve, reject) => {
-      const image = new Image();
-      image.onload = () => resolve(image);
-      image.onerror = reject;
-      image.src = url;
-    });
-  }
-
-  async function compressPhoto(file) {
-    let source;
-    let objectUrl;
-    try {
-      if (typeof createImageBitmap === 'function') {
-        try { source = await createImageBitmap(file); } catch {}
-      }
-      if (!source) {
-        objectUrl = URL.createObjectURL(file);
-        source = await loadPhotoImage(objectUrl);
-      }
-      const width = source.naturalWidth || source.width;
-      const height = source.naturalHeight || source.height;
-      if (!width || !height) throw new Error('Image size');
-      const scale = Math.min(1, 800 / Math.max(width, height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(width * scale));
-      canvas.height = Math.max(1, Math.round(height * scale));
-      const context = canvas.getContext('2d');
-      if (!context) throw new Error('Canvas');
-      context.fillStyle = '#fff';
-      context.fillRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(source, 0, 0, canvas.width, canvas.height);
-      const encoded = canvas.toDataURL('image/jpeg', 0.7);
-      if (!encoded.startsWith('data:image/jpeg;base64,')) throw new Error('Image encoding');
-      return encoded.slice('data:image/jpeg;base64,'.length);
-    } finally {
-      source?.close?.();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    }
   }
 
   function parseGemini(response) {
@@ -650,11 +610,13 @@
     retryPhotoButton.hidden = true;
     photoForm.before(retryPhotoButton);
     $('#food-photo-settings').hidden = true;
-    photoStatus.textContent = 'Подготавливаем фото…';
+    photoStatus.textContent = 'Обработка фото...';
     if (!photoDialog.open) photoDialog.showModal();
     let data;
     try {
-      data = await compressPhoto(file);
+      const image = await loadImageElement(file);
+      if (photoRequest !== request || !photoDialog.open) return;
+      data = encodeImageJpeg(image, 800, .7, '#fff').slice(JPEG_DATA_PREFIX.length);
     } catch {
       if (photoRequest !== request) return;
       photoRequest = null;
@@ -690,7 +652,6 @@
     photoRequest?.abort();
     photoRequest = null;
     photoIngredients = [];
-    photoFile.value = '';
     if (photoDialog.open) photoDialog.close();
   }
 
@@ -735,11 +696,8 @@
     show('profile', true);
     keyInput.focus();
   });
-  photoFile.addEventListener('change', () => {
-    const file = photoFile.files[0];
-    photoFile.value = '';
-    void analyzePhoto(file);
-  });
+  bindImagePicker(photoFile, analyzePhoto);
+  bindImagePicker(retryPhotoFile, analyzePhoto);
   photoIngredientList.addEventListener('input', editPhotoIngredient);
   photoIngredientList.addEventListener('click', changePhotoIngredient);
   $('#photo-ingredient-add').addEventListener('click', () => {
