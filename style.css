@@ -450,3 +450,4 @@ body.with-rest-timer .toast { bottom: calc(var(--bottom) + 119px); }
 .scan-dialog .scan-result p, .scan-dialog form .form-error { margin: 0; }
 .scan-dialog form .form-error { color: var(--red); }
 .scan-source { display: inline-flex; align-items: center; min-height: 44px; margin-top: 3px; color: var(--blue); font-size: .79rem; }
+#food-photo-status { white-space: pre-line; overflow-wrap: anywhere; }

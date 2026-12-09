@@ -2,7 +2,14 @@
 
 (() => {
   const OFF_URL = 'https://world.openfoodfacts.org/api/v2/product/';
-  const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+  const GEMINI_API = {
+    name: 'Gemini API',
+    url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+  };
+  const VERTEX_API = {
+    name: 'Vertex AI Express',
+    url: 'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent',
+  };
   const barcodeFormats = new Map([
     ['ean_13', 'EAN_13'], ['ean_8', 'EAN_8'], ['upc_a', 'UPC_A'],
     ['upc_e', 'UPC_E'], ['itf', 'ITF'], ['code_128', 'CODE_128'],
@@ -56,18 +63,25 @@
   }
 
   async function fetchJson(url, options, timeout, controller) {
-    const timer = setTimeout(() => controller.abort(), timeout);
+    if (controller.signal.aborted) throw new DOMException('Request cancelled', 'AbortError');
+    const attempt = new AbortController();
+    const cancel = () => attempt.abort();
+    controller.signal.addEventListener('abort', cancel, { once: true });
+    const timer = setTimeout(cancel, timeout);
     try {
-      const response = await fetch(url, { ...options, signal: controller.signal, credentials: 'omit',
+      const response = await fetch(url, { ...options, signal: attempt.signal, credentials: 'omit',
         cache: 'no-store', referrerPolicy: 'no-referrer' });
       if (!response.ok) {
-        const error = new Error('HTTP response');
+        const data = await response.json().catch(() => null);
+        const message = typeof data?.error?.message === 'string' ? data.error.message.trim() : '';
+        const error = new Error(message || response.statusText || 'Сервис вернул ошибку без описания.');
         error.status = response.status;
         throw error;
       }
       return await response.json();
     } finally {
       clearTimeout(timer);
+      controller.signal.removeEventListener('abort', cancel);
     }
   }
 
@@ -457,23 +471,55 @@
 
   function parseGemini(response) {
     const parts = response?.candidates?.[0]?.content?.parts;
-    if (!Array.isArray(parts)) throw new Error('Empty estimate');
+    if (!Array.isArray(parts)) throw new Error('Сервис вернул пустой результат.');
     const data = JSON.parse(parts.filter(part => !part.thought && typeof part.text === 'string')
       .map(part => part.text).join(''));
-    if (!numberIn(data?.calories, 0, 20000) || !numberIn(data?.protein, 0, 1000)) throw new Error('Invalid estimate');
+    if (!numberIn(data?.calories, 0, 20000) || !numberIn(data?.protein, 0, 1000)) {
+      throw new Error('В ответе отсутствует корректная оценка калорий или белка.');
+    }
     const food = { name: foodName(data.name), calories: Math.round(data.calories),
       protein: Math.round(data.protein * 100) / 100 };
-    if (!validFoodName(food.name) || !validFood(food)) throw new Error('Invalid estimate');
+    if (!validFoodName(food.name) || !validFood(food)) throw new Error('В ответе отсутствует название блюда.');
     return food;
   }
 
-  function geminiError(error) {
-    if (error.status === 400 || error.status === 401 || error.status === 403) {
-      return 'Gemini отклонил запрос. Проверьте API-ключ и доступ проекта к Gemini API.';
+  function geminiError(error, key) {
+    const message = String(error.message || '')
+      .replaceAll(encodeURIComponent(key), '[ключ скрыт]')
+      .replaceAll(key, '[ключ скрыт]');
+    if (error.status) return 'Ошибка ' + error.status + ': ' + message;
+    if (error.name === 'AbortError') return 'Истекло время ожидания ответа.';
+    if (error.name === 'SyntaxError') return 'Сервис вернул некорректный JSON.';
+    if (error.name === 'TypeError') return 'Нет ответа от API. Проверьте сеть и доступность сервиса.';
+    return message || 'Сервис вернул ошибку без описания.';
+  }
+
+  async function requestFoodEstimate(data, key, controller) {
+    const apiKey = key.trim();
+    const endpoints = apiKey.startsWith('AQ.') ? [VERTEX_API, GEMINI_API] : [GEMINI_API, VERTEX_API];
+    const options = {
+      method: 'POST',
+      redirect: 'error',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [
+          { text: 'Оцени всю видимую порцию блюда по фото. Верни строго JSON с полями name (название по-русски), calories (ккал), protein (граммы белка). Калории и белок укажи числами.' },
+          { inlineData: { mimeType: 'image/jpeg', data } },
+        ] }],
+        generationConfig: { responseMimeType: 'application/json' },
+      }),
+    };
+    const errors = [];
+    for (const endpoint of endpoints) {
+      try {
+        const response = await fetchJson(endpoint.url + '?key=' + encodeURIComponent(apiKey), options, 35000, controller);
+        return parseGemini(response);
+      } catch (error) {
+        if (controller.signal.aborted) throw error;
+        errors.push(endpoint.name + ' · ' + geminiError(error, apiKey));
+      }
     }
-    if (error.status === 429) return 'Лимит Gemini исчерпан. Попробуйте позже.';
-    if (error.name === 'AbortError') return 'Gemini не ответил вовремя. Попробуйте ещё раз.';
-    return 'Не удалось получить оценку Gemini. Проверьте подключение, VPN или API-ключ.';
+    throw new Error(errors.join('\n'));
   }
 
   async function analyzePhoto(file) {
@@ -504,26 +550,14 @@
     if (photoRequest !== request || !photoDialog.open) return;
     photoStatus.textContent = 'Gemini оценивает порцию…';
     try {
-      const response = await fetchJson(GEMINI_URL + '?key=' + encodeURIComponent(key), {
-        method: 'POST',
-        redirect: 'error',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [
-            { text: 'Оцени всю видимую порцию блюда по фото. Верни строго JSON с полями name (название по-русски), calories (ккал), protein (граммы белка). Калории и белок укажи числами.' },
-            { inlineData: { mimeType: 'image/jpeg', data } },
-          ] }],
-          generationConfig: { responseMimeType: 'application/json' },
-        }),
-      }, 35000, request);
+      const food = await requestFoodEstimate(data, key, request);
       if (photoRequest !== request || !photoDialog.open) return;
-      const food = parseGemini(response);
       fillForm(photoForm, food);
       photoStatus.textContent = 'Это оценка по фото. Уточните порцию и значения перед записью.';
       photoForm.hidden = false;
     } catch (error) {
       if (photoRequest !== request || !photoDialog.open) return;
-      photoStatus.textContent = geminiError(error);
+      photoStatus.textContent = error.message;
     } finally {
       if (photoRequest === request) {
         photoRequest = null;
