@@ -3,7 +3,7 @@
 const GROUPS = [
   ['chest', 'Грудь'], ['back', 'Спина'], ['shoulders', 'Плечи'],
   ['biceps', 'Бицепс'], ['triceps', 'Трицепс'], ['forearms', 'Предплечья'],
-  ['core', 'Пресс / кор'], ['legs', 'Ноги'],
+  ['core', 'Кор'], ['legs', 'Ноги'],
 ];
 const GROUP_NAMES = new Map(GROUPS);
 const ACTIVITY = { low: 1.2, light: 1.375, medium: 1.55, high: 1.725, veryHigh: 1.9 };
@@ -14,14 +14,13 @@ const STORAGE_KEY = 'plus-fit:v1';
 const DRAFT_KEY = 'plus-fit:drafts:v1';
 const HOUR = 60 * 60 * 1000;
 const MAX_EXERCISE_LENGTH = 80;
-const UNSPECIFIED_EXERCISE = 'Упражнение не указано';
 const DEFAULT_STEP_GOAL = 8000;
 const MAX_STEPS = 999999;
 const MAX_NOTE_LENGTH = 1000;
 
 function emptyState() {
   return { version: 1, profile: null, nutrition: [], sets: [], weights: [], active: null,
-    settings: { theme: 'auto', sound: true, stepGoal: DEFAULT_STEP_GOAL },
+    settings: { theme: 'dark', sound: true, stepGoal: DEFAULT_STEP_GOAL },
     lastCheckIn: null, notes: {}, presets: [], steps: {} };
 }
 
@@ -152,23 +151,6 @@ function visibleSets(data) {
 
 function volumeGoal(profile, group) {
   return profile?.priorities?.includes(group) ? { low: 16, high: 20 } : { low: 8, high: 12 };
-}
-
-function exerciseName(value = '') {
-  return (value ?? '').normalize('NFC').trim().replace(/\s+/g, ' ');
-}
-
-function exerciseKey(name) {
-  return exerciseName(name).toLocaleLowerCase('ru-RU');
-}
-
-function exerciseCatalog(rows) {
-  const exercises = new Map();
-  for (const row of rows) {
-    const name = exerciseName(row.exercise);
-    if (name) exercises.set(exerciseKey(name), name);
-  }
-  return exercises;
 }
 
 function aggregateWeek(rows, day) {
@@ -360,6 +342,14 @@ let pendingBeep = false;
 let importedState;
 let checkInOpen = false;
 let recordBadgeGroup = null;
+let highlightedSet = null;
+const CHARTS = {
+  weight: ['Вес тела', 'кг'],
+  tonnage: ['Силовой тоннаж', 'кг'],
+  calories: ['Калории', 'ккал'],
+  peak: ['Пиковый вес', 'кг'],
+};
+const PERIODS = ['7', '30', '90', 'all'];
 
 function icon(name) {
   return '<svg class="icon" aria-hidden="true"><use href="#i-' + name + '"></use></svg>';
@@ -477,7 +467,7 @@ function entry(now) {
 function setTheme() {
   const dark = state.settings.theme === 'dark' || (state.settings.theme === 'auto' && themeMedia.matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  $('meta[name="theme-color"]').content = dark ? '#141722' : '#f5f5f0';
+  $('meta[name="theme-color"]').content = dark ? '#090A0F' : '#F3F6FA';
 }
 
 function renderDate() {
@@ -509,27 +499,12 @@ function render() {
   if (tab === 'training') renderTraining();
   if (tab === 'progress') renderProgress();
   if (tab === 'profile') renderProfile();
+  renderTimer();
 }
 
 function signed(value) {
   if (value === 0) return '0';
   return (value > 0 ? '+' : '−') + pretty(Math.abs(value));
-}
-
-function renderRing(element, { heading, now, target, unit, volume = false }) {
-  if (target === null) {
-    element.innerHTML = '<div class="goal-total"><h2>' + heading + '</h2><strong class="ring-number">'
-      + pretty(now) + '</strong><p>' + unit + ' сегодня</p></div>';
-    return;
-  }
-  const ratio = target ? Math.max(0, Math.min(1, now / target)) : 0;
-  const fraction = Math.round(ratio * 100);
-  element.innerHTML = '<div class="ring-box' + (volume ? ' ring-volume' : '') + '">'
-    + '<svg viewBox="0 0 100 100" aria-hidden="true"><circle class="ring-track" cx="50" cy="50" r="44"/>'
-    + '<circle class="ring-value" cx="50" cy="50" r="44" pathLength="100" stroke-dasharray="' + fraction
-    + ' 100"' + (fraction ? '' : ' visibility="hidden"') + '/></svg>'
-    + '<span class="ring-number">' + (volume ? fraction + '%' : pretty(now)) + '</span></div>'
-    + '<h2>' + heading + '</h2><p>' + (volume ? pretty(now) + ' / ' : 'из ') + pretty(target) + ' ' + unit + '</p>';
 }
 
 function emptyMessage(message) {
@@ -545,34 +520,74 @@ function foodValues(row) {
 }
 
 function renderPresets() {
-  $('#preset-list').innerHTML = state.presets.length ? '<ul class="item-list">' + state.presets.map(row =>
-    '<li class="item-row"><button type="button" class="button secondary preset-label" data-action="use-preset" data-id="'
-    + row.id + '">' + icon('plus') + '<span>' + htmlText(row.name) + '<br><small>' + foodValues(row)
-    + '</small></span></button><button type="button" class="button quiet square" aria-label="Удалить пресет" data-action="delete-preset" data-id="'
-    + row.id + '">' + icon('trash') + '</button></li>').join('') + '</ul>'
-    : emptyMessage('Сохраните блюда, которые часто добавляете.');
+  const container = $('#preset-list');
+  const currentRail = container.querySelector('.preset-rail');
+  const scroll = currentRail?.scrollLeft ?? 0;
+  const managing = container.querySelector('.preset-manage')?.open;
+  if (!state.presets.length) {
+    container.innerHTML = emptyMessage('Добавьте блюдо для быстрого ввода.');
+    return;
+  }
+  container.innerHTML = '<ul class="chip-rail preset-rail" aria-label="Сохранённые блюда">' + state.presets.map(row =>
+    '<li class="preset-chip"><div class="preset-chip-top"><span class="preset-icon">' + icon('food')
+    + '</span><button type="button" class="button secondary square" data-action="use-preset" data-id="' + row.id
+    + '" aria-label="Добавить блюдо: ' + htmlText(row.name).replaceAll('"', '&quot;') + '">'
+    + icon('plus') + '</button></div><strong>' + htmlText(row.name) + '</strong><small>' + pretty(row.calories)
+    + ' ккал</small></li>').join('') + '</ul>'
+    + '<details class="preset-manage"><summary>Управление пресетами</summary><ul class="item-list">'
+    + state.presets.map(row => '<li class="item-row"><div><strong>' + htmlText(row.name) + '</strong><small>'
+      + foodValues(row) + '</small></div><button type="button" class="button quiet square" aria-label="Удалить пресет" data-action="delete-preset" data-id="'
+      + row.id + '">' + icon('trash') + '</button></li>').join('') + '</ul></details>';
+  container.querySelector('.preset-rail').scrollLeft = scroll;
+  if (managing) container.querySelector('.preset-manage').open = true;
+}
+
+function setMeter(element, value, target) {
+  element.max = target || 1;
+  element.value = target ? Math.min(value, target) : 0;
+}
+
+function setChecklist(key, done) {
+  const button = $('[data-check="' + key + '"]');
+  const mark = button.querySelector('.check-mark');
+  const status = done ? ' — выполнено' : ' — ещё не выполнено';
+  if (button.querySelector('.check-status').textContent === status) return;
+  mark.classList.toggle('checked', done);
+  mark.innerHTML = done ? icon('check') : '';
+  mark.setAttribute('aria-hidden', 'true');
+  button.querySelector('.check-status').textContent = status;
 }
 
 function renderSteps() {
   const count = state.steps[day] ?? 0;
   const goal = state.settings.stepGoal;
-  $('#steps-summary').textContent = pretty(count) + ' / ' + pretty(goal) + ' шагов';
-  $('#steps-progress').max = goal;
-  $('#steps-progress').value = Math.min(count, goal);
+  const summary = pretty(count) + ' / ' + pretty(goal);
+  $('#steps-summary').textContent = summary + ' шагов';
+  $('#day-steps-summary').textContent = summary;
+  setMeter($('#steps-progress'), count, goal);
+  setMeter($('#day-steps-progress'), count, goal);
+  setChecklist('steps', count >= goal);
 }
 
 function renderToday() {
   const rows = visibleSets(state);
-  const setsToday = rows.filter(row => row.day === day);
-  const sessions = new Set(setsToday.map(row => row.session)).size;
-  $('#today-summary').textContent = sessions
-    ? 'Тренировок сегодня: ' + sessions + ' · Подходов: ' + setsToday.length
-    : 'Подходов сегодня пока нет.';
   $('#start-label').textContent = state.active ? 'Продолжить тренировку' : 'Начать тренировку';
   const food = state.nutrition.filter(row => row.day === day).sort((a, b) => b.at - a.at);
   const totals = food.reduce((sum, row) => ({ calories: sum.calories + row.calories,
     protein: sum.protein + row.protein }), { calories: 0, protein: 0 });
   const goal = state.profile ? targets(state.profile) : null;
+  const remaining = goal ? goal.calories - totals.calories : 0;
+  $('#calorie-label').textContent = goal ? (remaining >= 0 ? 'Осталось калорий' : 'Сверх цели') : 'Калории сегодня';
+  $('#calorie-value').textContent = pretty(goal ? Math.abs(remaining) : totals.calories);
+  $('#calorie-caption').textContent = goal ? pretty(totals.calories) + ' / ' + pretty(goal.calories) : '';
+  $('#protein-summary').textContent = pretty(totals.protein) + (goal ? ' / ' + pretty(goal.protein) : '') + ' г';
+  setMeter($('#protein-progress'), totals.protein, goal?.protein);
+  $('#protein-progress').hidden = !goal;
+  $('#nutrition-goals').hidden = !!goal;
+  setChecklist('weight', state.weights.some(row => row.day === day));
+  setChecklist('food', food.length > 0);
+  setChecklist('training', rows.some(row => row.day === day && row.session !== state.active?.id));
+
   const groups = visibleGroups(state.profile);
   const weekly = aggregateWeek(rows, day);
   let weeklyTotal = 0;
@@ -582,11 +597,9 @@ function renderToday() {
     weeklyTotal += Math.min(weekly.get(group) ?? 0, low);
     weeklyTarget += low;
   }
-  renderRing($('#calorie-ring'), { heading: 'Калории', now: totals.calories, target: goal?.calories ?? null, unit: 'ккал' });
-  renderRing($('#volume-ring'), { heading: 'Объём за неделю', now: weeklyTotal, target: weeklyTarget,
-    unit: 'подх.', volume: true });
-  $('#protein-summary').textContent = 'Белок: ' + pretty(totals.protein) + (goal ? ' / ' + pretty(goal.protein) : '') + ' г';
-  $('#nutrition-goals').hidden = !!goal;
+  $('#weekly-summary').innerHTML = '<p><span id="weekly-meter-label">Объём за неделю</span><strong>' + pretty(weeklyTotal)
+    + ' / ' + pretty(weeklyTarget) + ' подх.</strong></p><progress class="meter" aria-labelledby="weekly-meter-label" max="'
+    + weeklyTarget + '" value="' + weeklyTotal + '"></progress>';
 
   $('#nutrition-list').innerHTML = food.length ? '<ul class="item-list">' + food.map(row =>
     '<li class="item-row"><div><strong>' + (row.name ? htmlText(row.name) + ' · ' : '') + foodValues(row)
@@ -609,85 +622,35 @@ function renderToday() {
   renderSteps();
 }
 
-function updateGroupSelect(select, choice) {
-  const groups = visibleGroups(state.profile);
-  const options = groups.map(([group, name]) => '<option value="' + group + '">' + name + '</option>').join('');
-  if (select.dataset.options !== options) {
-    select.innerHTML = options;
-    select.dataset.options = options;
-  }
-  if (groups.some(([group]) => group === choice)) select.value = choice;
-}
-
-function renderExerciseChoices(rows) {
-  const select = $('#training-exercise');
-  const exercises = exerciseCatalog(rows);
-  const names = [...exercises].sort((a, b) => a[1].localeCompare(b[1], 'ru'));
-  const optionsKey = JSON.stringify(names);
-  const choice = drafts['set-form']?.exercise ?? select.value;
-  if (select.dataset.options !== optionsKey) {
-    select.replaceChildren(new Option('Новое упражнение', ''),
-      ...names.map(([key, name]) => new Option(name, key)));
-    select.dataset.options = optionsKey;
-  }
-  select.value = exercises.has(choice) ? choice : '';
-  $('#exercise-name-field').hidden = !!select.value;
-  $('#exercise-name').disabled = !!select.value;
-}
-
 function setLoad(row) {
   return pretty(row.weight) + ' кг × ' + row.reps + ' повт.';
 }
 
-function renderExerciseAdvice() {
-  const key = $('#training-exercise').value || exerciseKey($('#exercise-name').value);
-  const advice = $('#training-advice');
-  advice.hidden = !key;
-  if (!key) return;
-  const last = lastSession(visibleSets(state).filter(row => row.session !== state.active?.id
-    && exerciseKey(row.exercise) === key)).sort((a, b) => a.at - b.at);
-  const suggested = progression(last);
-  if (!suggested) {
-    advice.textContent = 'Для этого упражнения пока нет завершённых тренировок.';
-    return;
-  }
-  const { peak, tonnage, weight, reps, goalVolume, delta } = suggested;
-  advice.innerHTML = '<strong>Последняя тренировка · ' + shortDay.format(dateFromDay(last.at(-1).day))
-    + '</strong><p>' + last.map(setLoad).join(' · ') + '</p><p>Пиковый вес ' + pretty(peak)
-    + ' кг · тоннаж ' + pretty(tonnage) + ' кг</p><p>Цель: ' + setLoad({ weight, reps })
-    + ' · тоннаж ' + pretty(goalVolume) + ' кг (' + signed(delta) + ' кг)</p>';
+function renderHistorySets(rows) {
+  $('#history-list').innerHTML = rows.length ? '<ul class="item-list">' + rows.map(row =>
+    '<li class="item-row"><div><strong>' + GROUP_NAMES.get(row.group) + '</strong><small>' + setLoad(row)
+    + ' · RIR ' + (row.rir === 3 ? '3+' : row.rir) + '</small></div></li>').join('') + '</ul>'
+    : emptyMessage('Подходов пока нет.');
 }
 
-function renderSets(container, rows, deletable = false) {
-  if (!rows.length) {
-    container.innerHTML = emptyMessage('Подходов пока нет.');
-    return;
+function renderGroupChips(groups, selected, weekly) {
+  const rail = $('#training-groups');
+  const key = groups.map(([group]) => group).join(',');
+  if (rail.dataset.groups !== key) {
+    rail.innerHTML = groups.map(([group, name]) =>
+      '<button class="button secondary group-chip" type="button" data-action="training-group" data-value="'
+      + group + '"><strong>' + name + '</strong><small></small></button>').join('');
+    rail.dataset.groups = key;
   }
-  const list = document.createElement('ul');
-  list.className = 'item-list';
-  for (const row of rows) {
-    const item = document.createElement('li');
-    item.className = 'item-row';
-    const details = document.createElement('div');
-    const name = document.createElement('strong');
-    name.textContent = exerciseName(row.exercise) || UNSPECIFIED_EXERCISE;
-    const load = document.createElement('small');
-    load.textContent = GROUP_NAMES.get(row.group) + ' · ' + setLoad(row) + ' · RIR ' + (row.rir === 3 ? '3+' : row.rir);
-    details.append(name, load);
-    item.append(details);
-    if (deletable) {
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'button quiet square';
-      remove.dataset.action = 'delete-set';
-      remove.dataset.id = row.id;
-      remove.setAttribute('aria-label', 'Удалить подход');
-      remove.innerHTML = icon('trash');
-      item.append(remove);
-    }
-    list.append(item);
+  for (const chip of rail.querySelectorAll('button')) {
+    const group = chip.dataset.value;
+    chip.setAttribute('aria-pressed', String(group === selected));
+    chip.querySelector('small').textContent = (weekly.get(group) ?? 0) + '/' + volumeGoal(state.profile, group).low;
   }
-  container.replaceChildren(list);
+}
+
+function previousSetText(row) {
+  return row ? pretty(row.weight) + ' × ' + row.reps : '—';
 }
 
 function renderTraining() {
@@ -698,27 +661,43 @@ function renderTraining() {
     : 'Подходы по мышечным группам и отдых между ними.';
   if (!active) return;
 
-  const select = $('#training-group');
-  updateGroupSelect(select, drafts['set-form']?.group || select.value);
+  const groups = visibleGroups(state.profile);
+  const field = $('#set-form').elements.group;
+  if (!groups.some(([group]) => group === field.value)) field.value = groups[0][0];
+  const group = field.value;
   const rows = visibleSets(state);
-  renderExerciseChoices(rows);
-  renderExerciseAdvice();
-  $('#training-plateau').hidden = !hasPlateau(completedGroupSessions(state, select.value));
-  $('#record-badge').hidden = recordBadgeGroup !== select.value;
+  renderGroupChips(groups, group, aggregateWeek(rows, day));
+  const history = rows.filter(row => row.group === group && row.session !== active.id);
+  const previous = lastSession(history).sort((a, b) => a.at - b.at);
+  const suggested = progression(previous);
+  $('#training-advice').innerHTML = suggested
+    ? '<h2>Цель прогрессии</h2><strong>' + setLoad(suggested) + '</strong><p>Прошлый тоннаж '
+      + pretty(suggested.tonnage) + ' кг · цель ' + pretty(suggested.goalVolume) + ' кг ('
+      + signed(suggested.delta) + ' кг)</p>'
+    : '<h2>Цель прогрессии</h2><p>Появится после первой завершённой тренировки этой группы.</p>';
+  $('#training-plateau').hidden = !hasPlateau(completedGroupSessions(state, group));
+  $('#record-badge').hidden = recordBadgeGroup !== group;
   const note = $('#group-note');
-  const savedNote = state.notes[select.value] ?? '';
+  const savedNote = state.notes[group] ?? '';
   if (note.value !== savedNote) note.value = savedNote;
-  renderSets($('#sets-list'), rows.filter(row => row.session === active.id).sort((a, b) => b.at - a.at), true);
-  renderTimer();
+
+  const sets = rows.filter(row => row.session === active.id && row.group === group).sort((a, b) => a.at - b.at);
+  $('#saved-sets').innerHTML = sets.map((row, index) =>
+    '<tr class="set-done' + (row.id === highlightedSet ? ' is-new' : '') + '"><th scope="row">' + (index + 1)
+    + '</th><td>' + previousSetText(previous[index]) + '</td><td>' + pretty(row.weight) + '</td><td>' + row.reps
+    + '</td><td>' + (row.rir === 3 ? '3+' : row.rir) + '</td><td><button type="button" class="button quiet square" data-action="delete-set" data-id="'
+    + row.id + '" aria-label="Удалить подход ' + (index + 1) + '">' + icon('trash') + '</button></td></tr>').join('');
+  highlightedSet = null;
+  $('#next-set').textContent = sets.length + 1;
+  $('#previous-set').textContent = previousSetText(previous[sets.length]);
 }
 
 function renderTimer(seconds = timeLeft(state.active?.timerEnd ?? null)) {
-  const running = state.active?.timerEnd != null;
+  const running = state.active?.timerEnd != null && seconds > 0;
+  $('#rest-bar').hidden = !running;
+  document.body.classList.toggle('with-rest-timer', running);
   const text = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
   if ($('#timer-value').textContent !== text) $('#timer-value').textContent = text;
-  const caption = running ? 'Идёт отдых' : 'Запустится после подхода';
-  if ($('#timer-caption').textContent !== caption) $('#timer-caption').textContent = caption;
-  $('#cancel-timer').hidden = !running;
 }
 
 function renderCalendar(days) {
@@ -743,40 +722,179 @@ function renderCalendar(days) {
   $('#calendar-grid').innerHTML = cells;
 }
 
-function chart(title, unit, values, minDay, maxDay, baseline = false) {
-  const last = values.at(-1);
-  const header = '<figure class="chart"><figcaption>' + title + (last ? '<small>' + pretty(last.value)
-    + ' ' + unit + '</small>' : '') + '</figcaption>';
-  if (!last) return header + emptyMessage('Нет записей за этот период.') + '</figure>';
-  const all = values.map(point => point.value);
-  let low = baseline ? 0 : Math.min(...all);
-  let high = Math.max(...all);
-  if (high === low) {
-    high += Math.max(1, Math.abs(high) * .06);
-    low = baseline ? 0 : Math.max(0, low - Math.max(1, Math.abs(low) * .06));
-  }
-  const dateSpan = dateFromDay(maxDay) - dateFromDay(minDay);
-  const x = value => dateSpan > 0 ? 53 + (dateFromDay(value) - dateFromDay(minDay)) / dateSpan * 237 : 171.5;
-  const y = value => (88 - (value - low) / (high - low) * 70).toFixed(2);
-  const points = values.map(point => [x(point.day).toFixed(2), y(point.value)]);
-  const grid = [high, (low + high) / 2, low].map(value =>
-    '<path class="chart-gridline" d="M50 ' + y(value) + 'H296"/>'
-    + '<text class="chart-label" x="0" y="' + (Number(y(value)) + 3) + '">' + pretty(value) + '</text>').join('');
-  const circles = points.map(([px, py], index) => '<circle class="chart-point" cx="' + px + '" cy="' + py
-    + '" r="3"><title>' + accessibilityDay.format(dateFromDay(values[index].day)) + ', '
-    + pretty(values[index].value) + ' ' + unit + '</title></circle>').join('');
-  const labels = '<text class="chart-label" x="50" y="106">' + shortDay.format(dateFromDay(minDay)) + '</text>'
-    + (minDay === maxDay ? '' : '<text class="chart-label" text-anchor="end" x="296" y="106">'
-      + shortDay.format(dateFromDay(maxDay)) + '</text>');
-  return header + '<svg role="img" aria-label="' + title + ', значений ' + values.length
-    + ', последнее ' + pretty(last.value) + ' ' + unit + '" viewBox="0 0 308 111">' + grid
-    + '<polyline class="chart-line" points="' + points.map(point => point.join(',')).join(' ')
-    + '"/>' + circles + labels + '</svg></figure>';
-}
-
 function pointsFrom(map) {
   return [...map.entries()].sort(([a], [b]) => a.localeCompare(b))
     .map(([date, value]) => ({ day: date, value }));
+}
+
+function exponentialTrend(points, alpha = .2) {
+  let trend;
+  return points.map(point => {
+    trend = trend === undefined ? point.value : alpha * point.value + (1 - alpha) * trend;
+    return { ...point, trend };
+  });
+}
+
+function chartPoints(metric, sets, group) {
+  if (metric === 'weight') {
+    return exponentialTrend(pointsFrom(new Map(weightByDay(state.weights).map(row => [row.day, row.weight]))));
+  }
+  const totals = new Map();
+  if (metric === 'calories') {
+    for (const row of state.nutrition) totals.set(row.day, (totals.get(row.day) ?? 0) + row.calories);
+  } else {
+    for (const row of sets) {
+      if (group && row.group !== group) continue;
+      const previous = totals.get(row.day) ?? 0;
+      totals.set(row.day, metric === 'peak' ? Math.max(previous, row.weight) : previous + row.weight * row.reps);
+    }
+  }
+  return pointsFrom(totals);
+}
+
+function dayNumber(date) {
+  return Date.parse(date + 'T00:00:00Z') / (24 * HOUR);
+}
+
+function dayAt(number) {
+  return new Date(number * 24 * HOUR).toISOString().slice(0, 10);
+}
+
+function smoothLine(points) {
+  const slopes = points.slice(1).map(([x, y], i) => (y - points[i][1]) / (x - points[i][0]));
+  const tangents = points.map((_, i) => {
+    if (i === 0) return slopes[0];
+    if (i === points.length - 1) return slopes.at(-1);
+    const before = slopes[i - 1];
+    const after = slopes[i];
+    return before * after <= 0 ? 0 : 2 * before * after / (before + after);
+  });
+  const pointText = (x, y) => x.toFixed(2) + ',' + y.toFixed(2);
+  return 'M' + pointText(...points[0]) + points.slice(1).map(([x, y], i) => {
+    const [px, py] = points[i];
+    const dx = (x - px) / 3;
+    const clamp = value => Math.max(Math.min(y, py), Math.min(Math.max(y, py), value));
+    return 'C' + pointText(px + dx, clamp(py + tangents[i] * dx)) + ' '
+      + pointText(x - dx, clamp(y - tangents[i + 1] * dx)) + ' ' + pointText(x, y);
+  }).join('');
+}
+
+function chartSvg(points, start, end, metric) {
+  const [title, unit] = CHARTS[metric];
+  const baseDay = dayNumber(start);
+  const endDay = dayNumber(end);
+  const plotLeft = 47;
+  const plotRight = 353;
+  const plotBottom = 148;
+  const axis = new Intl.NumberFormat('ru-RU', { notation: 'compact', maximumFractionDigits: 1 });
+  let low = Infinity;
+  let high = -Infinity;
+  for (const point of points) {
+    low = Math.min(low, point.value, point.trend ?? point.value);
+    high = Math.max(high, point.value, point.trend ?? point.value);
+  }
+  const margin = Math.max((high - low) / 9, metric === 'weight' ? .15 : 1);
+  low = Math.max(0, low - margin);
+  high += margin;
+  const x = value => plotLeft + (dayNumber(value) - baseDay) / (endDay - baseDay) * (plotRight - plotLeft);
+  const y = value => plotBottom - (value - low) / (high - low) * 131;
+  const actual = points.map(point => [x(point.day), y(point.value)]);
+  const trend = points.map(point => [x(point.day), y(point.trend ?? point.value)]);
+  const line = smoothLine(trend);
+  const grid = [high, (low + high) / 2, low].map(value =>
+    '<path class="chart-gridline" d="M' + plotLeft + ' ' + y(value).toFixed(2) + 'H' + plotRight
+    + '"/><text class="chart-label" x="0" y="' + (y(value) + 3).toFixed(2) + '">' + axis.format(value) + '</text>').join('');
+  const circles = actual.map(([px, py], index) => '<circle class="chart-dot" cx="' + px.toFixed(2) + '" cy="'
+    + py.toFixed(2) + '" r="2.75"><title>' + accessibilityDay.format(dateFromDay(points[index].day)) + ', '
+    + pretty(points[index].value) + ' ' + unit + '</title></circle>').join('');
+  const datePositions = [...new Set([baseDay, Math.round((baseDay + endDay) / 2), endDay])];
+  const ticks = datePositions.map((date, index) => '<text class="chart-label" x="' + x(dayAt(date)).toFixed(2)
+    + '" y="168" text-anchor="' + (index === 0 ? 'start' : index === datePositions.length - 1 ? 'end' : 'middle')
+    + '">' + shortDay.format(dateFromDay(dayAt(date))) + '</text>').join('');
+  const underlay = metric === 'weight'
+    ? '<polyline class="chart-guide" points="' + actual.map(point => point.map(n => n.toFixed(2)).join(',')).join(' ') + '"/>'
+    : '<defs><linearGradient id="chart-shade" x2="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity=".2"/>'
+      + '<stop offset="1" stop-color="currentColor" stop-opacity=".01"/></linearGradient></defs><path class="chart-fill" fill="url(#chart-shade)" d="'
+      + line + 'L' + trend.at(-1)[0].toFixed(2) + ',' + plotBottom + 'L' + trend[0][0].toFixed(2) + ',' + plotBottom + 'Z"/>';
+  return '<svg role="img" aria-label="' + title + ', точек ' + points.length
+    + '" viewBox="0 0 360 175"><path class="chart-axis" d="M' + plotLeft + ' ' + plotBottom + 'H' + plotRight + '"/>'
+    + grid + underlay + '<path class="chart-trend" d="' + line + '"/>' + circles + ticks + '</svg>';
+}
+
+function seriesDelta(points) {
+  if (points.length < 2) return null;
+  const first = points[0];
+  const last = points.at(-1);
+  return Math.round(((last.trend ?? last.value) - (first.trend ?? first.value)) * 100) / 100;
+}
+
+function deltaClass(delta) {
+  return delta > 0 ? 'delta-up' : delta < 0 ? 'delta-down' : '';
+}
+
+function renderInsights(points, metric) {
+  const box = $('#insight-changes');
+  box.dataset.metric = metric;
+  const [, unit] = CHARTS[metric];
+  box.innerHTML = [3, 7].map(days => {
+    const recent = points.filter(point => point.day >= shiftDay(day, 1 - days));
+    const delta = seriesDelta(recent);
+    let spark = '';
+    if (delta !== null) {
+      let low = Infinity;
+      let high = -Infinity;
+      const values = recent.map(point => point.trend ?? point.value);
+      for (const value of values) {
+        low = Math.min(low, value);
+        high = Math.max(high, value);
+      }
+      const coordinates = values.map((value, i) => [2 + i * 44 / (values.length - 1),
+        high === low ? 9 : 15 - (value - low) / (high - low) * 12]);
+      spark = '<svg aria-hidden="true" viewBox="0 0 48 18"><path class="spark-axis" d="M2 16H46"/>'
+        + '<path d="' + smoothLine(coordinates) + '"/></svg>';
+    }
+    return '<div class="insight-row"><span>' + days + (days === 3 ? ' дня' : ' дней') + '</span><span>' + spark
+      + '</span><strong class="' + deltaClass(delta) + '">' + (delta === null ? '—' : signed(delta) + ' ' + unit)
+      + '</strong></div>';
+  }).join('');
+}
+
+function renderAnalytics(rows = visibleSets(state)) {
+  const metric = Object.hasOwn(CHARTS, drafts.chartMetric) ? drafts.chartMetric : 'weight';
+  const period = PERIODS.includes(drafts.chartPeriod) ? drafts.chartPeriod : '30';
+  const [title, unit] = CHARTS[metric];
+  $('#analytics-chart').dataset.metric = metric;
+  $('#chart-title').textContent = title;
+  for (const button of document.querySelectorAll('[data-action="chart-metric"],[data-action="chart-period"]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.value === (button.dataset.action === 'chart-metric' ? metric : period)));
+  }
+  const groupField = $('#chart-group-field');
+  groupField.hidden = metric !== 'peak' && metric !== 'tonnage';
+  const select = $('#chart-group');
+  const groups = visibleGroups(state.profile);
+  const options = [['', 'Все группы'], ...groups];
+  const optionKey = options.map(([group]) => group).join(',');
+  if (select.dataset.options !== optionKey) {
+    select.replaceChildren(...options.map(([group, name]) => new Option(name, group)));
+    select.dataset.options = optionKey;
+  }
+  const choice = drafts.chartGroup;
+  select.value = options.some(([group]) => group === choice) ? choice : '';
+  const all = chartPoints(metric, rows, groupField.hidden ? '' : select.value).filter(point => point.day <= day);
+  const start = period === 'all' ? all[0]?.day ?? day : shiftDay(day, 1 - Number(period));
+  const points = all.filter(point => point.day >= start);
+  const delta = seriesDelta(points);
+  const average = delta !== null ? points.reduce((sum, point) => sum + point.value, 0) / points.length : null;
+  $('#chart-average').innerHTML = average === null ? '—' : pretty(average) + ' <small>' + unit + '</small>';
+  const difference = $('#chart-delta');
+  difference.className = deltaClass(delta);
+  difference.innerHTML = delta === null ? '—' : signed(delta) + ' <small>' + unit + '</small>';
+  $('#chart-range').textContent = start === day ? shortDay.format(dateFromDay(day))
+    : shortDay.format(dateFromDay(start)) + ' — ' + shortDay.format(dateFromDay(day));
+  $('#chart-plot').innerHTML = points.length < 2 ? '<p class="chart-empty">Для графика нужны хотя бы две записи в разные дни.</p>'
+    : chartSvg(points, start, day, metric);
+  $('#weight-legend').hidden = metric !== 'weight' || points.length < 2;
+  renderInsights(all, metric);
 }
 
 function renderHistory(rows, days) {
@@ -786,7 +904,7 @@ function renderHistory(rows, days) {
   $('#history-date-field').hidden = !dates.length;
   select.replaceChildren(...dates.map(date => new Option(accessibilityDay.format(dateFromDay(date)), date)));
   if (choice) select.value = choice;
-  renderSets($('#history-list'), rows.filter(row => row.day === choice).sort((a, b) => b.at - a.at));
+  renderHistorySets(rows.filter(row => row.day === choice).sort((a, b) => b.at - a.at));
 }
 
 function renderCheckIn() {
@@ -860,28 +978,7 @@ function renderProgress() {
       + Math.min(100, count / high * 100) + '%"></span></div></div>';
   }).join('') + '</div>';
 
-  const select = $('#chart-group');
-  updateGroupSelect(select, drafts.chartGroup || select.value);
-  const minDay = shiftDay(day, -29);
-  const inRange = row => row.day >= minDay && row.day <= day;
-  const peak = new Map();
-  const tonnage = new Map();
-  for (const row of rows.filter(row => row.group === select.value && inRange(row))) {
-    peak.set(row.day, Math.max(peak.get(row.day) ?? 0, row.weight));
-    tonnage.set(row.day, (tonnage.get(row.day) ?? 0) + row.weight * row.reps);
-  }
-  const weight = new Map();
-  for (const row of state.weights.filter(inRange).sort((a, b) => a.at - b.at)) {
-    weight.set(row.day, row.weight);
-  }
-  const food = new Map();
-  for (const row of state.nutrition.filter(inRange)) {
-    food.set(row.day, (food.get(row.day) ?? 0) + row.calories);
-  }
-  $('#strength-charts').innerHTML = chart('Пиковый вес', 'кг', pointsFrom(peak), minDay, day)
-    + chart('Тоннаж', 'кг', pointsFrom(tonnage), minDay, day, true);
-  $('#body-charts').innerHTML = chart('Вес тела', 'кг', pointsFrom(weight), minDay, day)
-    + chart('Калории', 'ккал', pointsFrom(food), minDay, day, true);
+  renderAnalytics(rows);
 }
 
 function renderProfile() {
@@ -1088,13 +1185,6 @@ function saveSet(form) {
   const weight = numeric(fields.weight);
   const reps = numeric(fields.reps);
   const rir = numeric(fields.rir);
-  const exercises = exerciseCatalog(visibleSets(state));
-  const name = fields.exercise ? exercises.get(fields.exercise) : exerciseName(fields.exerciseName);
-  if (!name || name.length > MAX_EXERCISE_LENGTH) {
-    formError(form, 'Выберите упражнение или введите название до 80 символов.');
-    $('#exercise-name').disabled ? $('#training-exercise').focus() : $('#exercise-name').focus();
-    return;
-  }
   if (!numberIn(weight, 0, 1000) || !numberIn(reps, 1, 200, true) || !numberIn(rir, 0, 3, true)
       || !visibleGroups(state.profile).some(([group]) => group === fields.group)) {
     formError(form, 'Проверьте вес (0–1000 кг), повторения (1–200) и запас повторений.');
@@ -1102,23 +1192,21 @@ function saveSet(form) {
   }
   const session = state.active.id;
   const now = Date.now();
-  const key = exerciseKey(name);
+  const row = { ...entry(now), session, group: fields.group, weight, reps, rir };
   let newRecord = false;
   if (!commit(latest => {
     if (latest.active?.id !== session || !visibleGroups(latest.profile).some(([group]) => group === fields.group)) return null;
-    const exercise = exerciseCatalog(visibleSets(latest)).get(key) || name;
-    const row = { ...entry(now), session, group: fields.group, exercise, weight, reps, rir };
     newRecord = beatsGroupRecord(latest, row);
     return { ...latest, sets: [...latest.sets, row], active: { ...latest.active, timerEnd: now + restSeconds(reps) * 1000 } };
   })) return;
   if (newRecord) recordBadgeGroup = fields.group;
   pendingBeep = false;
-  $('#exercise-name').value = '';
-  drafts[form.id] = { ...fields, exercise: key, exerciseName: '' };
-  persistDrafts();
+  highlightedSet = row.id;
+  saveDraft(form);
   formError(form);
   syncDay();
   renderTraining();
+  renderTimer();
   if (newRecord && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     $('#record-badge').animate([{ opacity: .2, transform: 'scale(.94)' }, { opacity: 1, transform: 'scale(1)' }],
       { duration: 230, easing: 'ease-out' });
@@ -1177,11 +1265,11 @@ function tick() {
   const end = active?.timerEnd;
   if (end == null) return;
   const seconds = timeLeft(end);
-  if (tab === 'training') renderTimer(seconds);
+  renderTimer(seconds);
   if (seconds > 0) return;
   if (commit(latest => latest.active?.id === active.id && latest.active.timerEnd === end
     ? { ...latest, active: { ...latest.active, timerEnd: null } } : null)) {
-    if (tab === 'training') renderTimer();
+    renderTimer();
     pendingBeep = state.settings.sound;
     unlockAudio();
     toast('Отдых завершён');
@@ -1317,6 +1405,34 @@ function onClick(event) {
   switch (action) {
     case 'start': startTraining(); break;
     case 'finish': finishTraining(); break;
+    case 'go-weigh': {
+      show('progress');
+      const field = $('#weigh-in-form').elements.weight;
+      field.scrollIntoView({ block: 'center' });
+      field.focus({ preventScroll: true });
+      break;
+    }
+    case 'go-food':
+    case 'go-steps': {
+      const heading = $(action === 'go-food' ? '#nutrition-title' : '#steps-title');
+      heading.scrollIntoView({ block: 'center' });
+      heading.focus({ preventScroll: true });
+      break;
+    }
+    case 'training-group': {
+      const form = $('#set-form');
+      form.elements.group.value = value;
+      formError(form);
+      saveDraft(form);
+      renderTraining();
+      break;
+    }
+    case 'chart-metric':
+    case 'chart-period':
+      drafts[action === 'chart-metric' ? 'chartMetric' : 'chartPeriod'] = value;
+      persistDrafts();
+      renderAnalytics();
+      break;
     case 'nutrition-goals': show('profile', true); break;
     case 'calories': addNutrition(Number(value), 0); break;
     case 'use-preset': {
@@ -1386,12 +1502,9 @@ function onChange(event) {
   } else if (field.id === 'chart-group') {
     drafts.chartGroup = field.value;
     persistDrafts();
-    renderProgress();
+    renderAnalytics();
   } else if (field.id === 'history-date') {
-    renderSets($('#history-list'), visibleSets(state).filter(row => row.day === field.value).sort((a, b) => b.at - a.at));
-  } else if (field.id === 'training-group' || field.id === 'training-exercise') {
-    saveDraft(field.form);
-    renderTraining();
+    renderHistorySets(visibleSets(state).filter(row => row.day === field.value).sort((a, b) => b.at - a.at));
   } else if (field.form?.id === 'profile-data' && (field.name === 'focus' || field.dataset.priority)) {
     updatePriorityOptions(field.form);
     saveDraft(field.form);
@@ -1439,7 +1552,6 @@ refreshProfileForm();
 setTheme();
 fillForm($('#nutrition-form'), drafts['nutrition-form'] || {});
 for (const formId of ['preset-form', 'steps-form', 'weigh-in-form']) fillForm($('#' + formId), drafts[formId] || {});
-updateGroupSelect($('#training-group'), drafts['set-form']?.group);
 fillForm($('#set-form'), drafts['set-form'] || {});
 installAppleIcon();
 show(tab);
@@ -1452,9 +1564,8 @@ document.addEventListener('change', onChange);
 document.addEventListener('submit', onSubmit);
 document.addEventListener('input', ({ target }) => {
   if (target.form?.id) saveDraft(target.form);
-  if (target.id === 'exercise-name') renderExerciseAdvice();
   if (target.id === 'group-note' && state.active) {
-    const group = $('#training-group').value;
+    const group = $('#set-form').elements.group.value;
     const note = target.value.slice(0, MAX_NOTE_LENGTH);
     if (GROUP_NAMES.has(group)) commit(latest => ({ ...latest, notes: { ...latest.notes, [group]: note } }));
   }

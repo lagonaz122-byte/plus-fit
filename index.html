@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f5f5f0">
+  <meta name="theme-color" content="#090A0F">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Plus Fit">
@@ -41,33 +41,32 @@
 
     <main>
       <section id="screen-today" class="screen" aria-labelledby="today-title" hidden>
-        <div class="page-heading">
-          <h1 id="today-title" tabindex="-1">Сегодня</h1>
-          <p id="today-summary"></p>
-        </div>
+        <div class="page-heading"><h1 id="today-title" tabindex="-1">Сегодня</h1></div>
         <div class="dashboard">
-          <button type="button" class="button primary wide start-training" data-action="start"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg><span id="start-label">Начать тренировку</span></button>
-          <div class="goal-grid">
-            <article id="calorie-ring" class="card goal-card"></article>
-            <article id="volume-ring" class="card goal-card"></article>
-          </div>
-          <article class="card roomy" aria-labelledby="nutrition-title">
-            <div class="section-head"><div class="section-icon food"><svg class="icon" aria-hidden="true"><use href="#i-food"></use></svg></div><div><h2 id="nutrition-title">Питание</h2><p id="protein-summary"></p></div></div>
-            <button type="button" id="nutrition-goals" class="button secondary wide" data-action="nutrition-goals" hidden>Рассчитать цели по питанию</button>
-            <div class="quick-actions" aria-label="Быстро добавить калории">
-              <button type="button" class="button secondary" data-action="calories" data-value="100" aria-label="Добавить 100 килокалорий">+100</button>
-              <button type="button" class="button secondary" data-action="calories" data-value="250" aria-label="Добавить 250 килокалорий">+250</button>
-              <button type="button" class="button secondary" data-action="calories" data-value="500" aria-label="Добавить 500 килокалорий">+500</button>
+          <section class="day-overview" aria-label="Сводка дня">
+            <div class="calorie-capsule">
+              <span id="calorie-label">Калории</span>
+              <strong><span id="calorie-value">0</span> <small>ккал</small></strong>
+              <span id="calorie-caption"></span>
             </div>
-            <form id="nutrition-form" class="nutrition-form" novalidate>
-              <div class="field-grid">
-                <label>Калории, ккал<input name="calories" inputmode="numeric" placeholder="Например, 360" required></label>
-                <label>Белок, г<input name="protein" inputmode="decimal" placeholder="Необязательно"></label>
-              </div>
-              <div class="form-error" id="nutrition-error" role="alert" hidden></div>
-              <button class="button secondary wide" type="submit">Добавить запись</button>
-            </form>
-            <div id="nutrition-list"></div>
+            <div class="day-meters">
+              <div><p><strong id="protein-label">Белок</strong><span id="protein-summary"></span></p><progress id="protein-progress" class="meter" aria-labelledby="protein-label"></progress></div>
+              <div><p><strong id="day-steps-label">Шаги</strong><span id="day-steps-summary"></span></p><progress id="day-steps-progress" class="meter" aria-labelledby="day-steps-label"></progress></div>
+            </div>
+          </section>
+          <article class="card roomy daily-plan" aria-labelledby="daily-plan-title">
+            <h2 id="daily-plan-title">План на сегодня</h2>
+            <ul id="checklist">
+              <li><button type="button" data-action="go-weigh" data-check="weight"><span class="check-mark"></span>Утреннее взвешивание<span class="check-status visually-hidden"></span><svg class="icon check-arrow" aria-hidden="true"><use href="#i-arrow"></use></svg></button></li>
+              <li><button type="button" data-action="go-food" data-check="food"><span class="check-mark"></span>Записать питание<span class="check-status visually-hidden"></span><svg class="icon check-arrow" aria-hidden="true"><use href="#i-arrow"></use></svg></button></li>
+              <li><button type="button" data-action="go-steps" data-check="steps"><span class="check-mark"></span>Норма шагов<span class="check-status visually-hidden"></span><svg class="icon check-arrow" aria-hidden="true"><use href="#i-arrow"></use></svg></button></li>
+              <li><button type="button" data-action="start" data-check="training"><span class="check-mark"></span>Тренировка<span class="check-status visually-hidden"></span><svg class="icon check-arrow" aria-hidden="true"><use href="#i-arrow"></use></svg></button></li>
+            </ul>
+            <button type="button" class="button primary wide start-training" data-action="start"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg><span id="start-label">Начать тренировку</span></button>
+          </article>
+          <article class="card roomy nutrition-card" aria-labelledby="nutrition-title">
+            <h2 id="nutrition-title" tabindex="-1">Питание</h2>
+            <button type="button" id="nutrition-goals" class="button secondary wide" data-action="nutrition-goals" hidden>Рассчитать цели по питанию</button>
             <section class="presets" aria-labelledby="presets-title">
               <h3 id="presets-title">Мои пресеты</h3>
               <div id="preset-list"></div>
@@ -84,13 +83,28 @@
                 </form>
               </details>
             </section>
+            <div class="quick-actions" aria-label="Быстро добавить калории">
+              <button type="button" class="button secondary" data-action="calories" data-value="100" aria-label="Добавить 100 килокалорий">+100</button>
+              <button type="button" class="button secondary" data-action="calories" data-value="250" aria-label="Добавить 250 килокалорий">+250</button>
+              <button type="button" class="button secondary" data-action="calories" data-value="500" aria-label="Добавить 500 килокалорий">+500</button>
+            </div>
+            <form id="nutrition-form" class="nutrition-form" novalidate>
+              <div class="field-grid">
+                <label>Калории, ккал<input name="calories" inputmode="numeric" placeholder="Например, 360" required></label>
+                <label>Белок, г<input name="protein" inputmode="decimal" placeholder="Необязательно"></label>
+              </div>
+              <div class="form-error" id="nutrition-error" role="alert" hidden></div>
+              <button class="button primary wide" type="submit">Добавить запись</button>
+            </form>
+            <div id="nutrition-list"></div>
           </article>
           <article class="card roomy recovery-card" aria-labelledby="recovery-title">
             <div class="section-head"><div class="section-icon training"><svg class="icon" aria-hidden="true"><use href="#i-training"></use></svg></div><div><h2 id="recovery-title">Восстановление</h2><p>Оценка по времени отдыха и объёму</p></div></div>
+            <div id="weekly-summary" class="weekly-summary"></div>
             <div id="recovery-list"></div>
           </article>
           <article class="card roomy" aria-labelledby="steps-title">
-            <div class="section-head"><div class="section-icon training"><svg class="icon" aria-hidden="true"><use href="#i-today"></use></svg></div><div><h2 id="steps-title">Шаги сегодня</h2><p id="steps-summary"></p></div></div>
+            <div class="section-head"><div class="section-icon training"><svg class="icon" aria-hidden="true"><use href="#i-today"></use></svg></div><div><h2 id="steps-title" tabindex="-1">Шаги сегодня</h2><p id="steps-summary"></p></div></div>
             <progress id="steps-progress" class="steps-progress" aria-labelledby="steps-title"></progress>
             <div class="quick-actions step-actions" aria-label="Быстро добавить шаги">
               <button type="button" class="button secondary" data-action="add-steps" data-value="2000">+2 000</button>
@@ -110,51 +124,47 @@
         <div id="training-empty" class="card roomy empty-stack" hidden>
           <div class="section-icon training"><svg class="icon" aria-hidden="true"><use href="#i-training"></use></svg></div>
           <h2>Готовы к тренировке?</h2>
-          <p>Выберите мышечную группу и упражнение, чтобы записать первый подход.</p>
+          <p>Выберите мышечную группу и запишите первый подход.</p>
           <button type="button" class="button primary wide" data-action="start"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>Начать тренировку</button>
         </div>
         <div id="training-active" class="screen-stack" hidden>
-          <article class="card roomy training-entry">
-            <form id="set-form" novalidate>
-              <label>Мышечная группа<select name="group" id="training-group"></select></label>
-              <label>Упражнение<select name="exercise" id="training-exercise"></select></label>
-              <label id="exercise-name-field" hidden>Название упражнения<input name="exerciseName" id="exercise-name" type="text" maxlength="80" autocomplete="off" disabled required></label>
-              <article id="training-advice" class="advice" aria-label="Последняя тренировка по упражнению" hidden></article>
-              <p id="training-plateau" class="notice plateau" hidden>Обнаружено плато: попробуйте сменить диапазон повторений (например, на 12–15) или провести разгрузочную тренировку (−30% подходов).</p>
-              <div class="field-grid set-fields">
-                <div>
-                  <label for="set-weight">Вес, кг</label>
-                  <div class="stepper">
-                    <button class="button secondary square" type="button" data-action="weight" data-value="-2.5" aria-label="Уменьшить вес на 2,5 кг"><svg class="icon" aria-hidden="true"><use href="#i-minus"></use></svg></button>
-                    <input id="set-weight" name="weight" inputmode="decimal" placeholder="0" required>
-                    <button class="button secondary square" type="button" data-action="weight" data-value="2.5" aria-label="Увеличить вес на 2,5 кг"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg></button>
-                  </div>
-                </div>
-                <label>Повторения<input name="reps" inputmode="numeric" placeholder="10" required></label>
-              </div>
-              <fieldset><legend>Запас повторений (RIR)</legend><div class="segmented">
-                <label><input type="radio" name="rir" value="0"><span>0</span></label>
-                <label><input type="radio" name="rir" value="1"><span>1</span></label>
-                <label><input type="radio" name="rir" value="2" checked><span>2</span></label>
-                <label><input type="radio" name="rir" value="3"><span>3+</span></label>
-              </div></fieldset>
-              <div class="form-error" id="set-error" role="alert" hidden></div>
-              <button class="button primary wide" type="submit"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>Записать подход</button>
-            </form>
-            <p id="record-badge" class="badge record-badge" role="status" hidden>🏆 Новый рекорд (PR)!</p>
+          <div id="training-groups" class="chip-rail group-rail" role="group" aria-label="Мышечные группы"></div>
+          <article class="card roomy training-context" aria-label="Рекомендации и заметка">
+            <div id="training-advice" class="training-advice"></div>
+            <p id="training-plateau" class="notice plateau" hidden>Обнаружено плато: попробуйте сменить диапазон повторений (например, на 12–15) или провести разгрузочную тренировку (−30% подходов).</p>
             <label class="group-note">Закреплённая заметка<textarea id="group-note" rows="2" maxlength="1000" placeholder="Например, положение сиденья тренажёра"></textarea></label>
           </article>
-          <article class="card roomy timer-card" aria-labelledby="timer-title">
-            <div class="section-head"><div class="section-icon training"><svg class="icon" aria-hidden="true"><use href="#i-timer"></use></svg></div><div><h2 id="timer-title">Отдых</h2><p id="timer-caption" aria-live="polite">Запустится после подхода</p></div></div>
-            <div id="timer-value" class="timer-value" role="timer" aria-label="Осталось времени">0:00</div>
-            <div class="quick-actions" aria-label="Запуск таймера вручную">
-              <button type="button" class="button secondary" data-action="timer" data-value="75">1:15</button>
-              <button type="button" class="button secondary" data-action="timer" data-value="120">2:00</button>
-              <button type="button" class="button secondary" data-action="timer" data-value="180">3:00</button>
-            </div>
-            <button type="button" id="cancel-timer" class="button quiet wide" data-action="cancel-timer" hidden>Отменить таймер</button>
+          <article class="card set-card" aria-labelledby="sets-title">
+            <h2 id="sets-title">Подходы</h2>
+            <form id="set-form" novalidate>
+              <input name="group" type="hidden">
+              <table class="set-table">
+                <caption class="visually-hidden">Подходы выбранной мышечной группы</caption>
+                <colgroup><col class="set-col-index"><col class="set-col-previous"><col class="set-col-weight"><col class="set-col-reps"><col class="set-col-rir"><col class="set-col-action"></colgroup>
+                <thead><tr><th scope="col">Сет</th><th scope="col">Прошлый раз</th><th scope="col">Вес (кг)</th><th scope="col">Повт.</th><th scope="col"><abbr title="Запас повторений">RIR</abbr></th><th scope="col"><span class="visually-hidden">Действие</span></th></tr></thead>
+                <tbody id="saved-sets"></tbody>
+                <tbody><tr class="set-entry-row">
+                  <th scope="row" id="next-set">1</th><td id="previous-set">—</td>
+                  <td><input id="set-weight" name="weight" inputmode="decimal" aria-label="Вес в килограммах" placeholder="0" required></td>
+                  <td><input name="reps" inputmode="numeric" aria-label="Повторения" placeholder="10" required></td>
+                  <td><select name="rir" aria-label="Запас повторений (RIR)"><option value="0">0</option><option value="1">1</option><option value="2" selected>2</option><option value="3">3+</option></select></td>
+                  <td><button class="button primary square save-set" type="submit" aria-label="Записать подход"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg></button></td>
+                </tr></tbody>
+              </table>
+              <div class="form-error" id="set-error" role="alert" hidden></div>
+              <div class="weight-actions">
+                <button class="button secondary" type="button" data-action="weight" data-value="-2.5" aria-label="Уменьшить вес на 2,5 кг">−2,5 кг</button>
+                <button class="button secondary" type="button" data-action="weight" data-value="2.5" aria-label="Увеличить вес на 2,5 кг">+2,5 кг</button>
+              </div>
+            </form>
+            <p id="record-badge" class="badge record-badge" role="status" hidden>🏆 Новый рекорд (PR)!</p>
           </article>
-          <article class="card roomy" aria-labelledby="sets-title"><h2 id="sets-title">Подходы тренировки</h2><div id="sets-list"></div></article>
+          <div class="manual-rest" role="group" aria-label="Запуск таймера отдыха вручную">
+            <span>Отдых</span>
+            <button type="button" class="button secondary" data-action="timer" data-value="75">1:15</button>
+            <button type="button" class="button secondary" data-action="timer" data-value="120">2:00</button>
+            <button type="button" class="button secondary" data-action="timer" data-value="180">3:00</button>
+          </div>
           <button type="button" class="button secondary wide" data-action="finish"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>Завершить тренировку</button>
         </div>
       </section>
@@ -162,6 +172,44 @@
       <section id="screen-progress" class="screen" aria-labelledby="progress-title" hidden>
         <div class="page-heading"><h1 id="progress-title" tabindex="-1">Прогресс</h1><p id="progress-summary"></p></div>
         <div class="progress-grid">
+          <article class="card roomy analytics-chart" id="analytics-chart" aria-labelledby="chart-title">
+            <div class="segmented chart-options" role="group" aria-label="Показатель графика">
+              <button type="button" data-action="chart-metric" data-value="weight">Вес</button>
+              <button type="button" data-action="chart-metric" data-value="tonnage">Тоннаж</button>
+              <button type="button" data-action="chart-metric" data-value="calories">Калории</button>
+              <button type="button" data-action="chart-metric" data-value="peak">Пик веса</button>
+            </div>
+            <div class="chart-heading">
+              <h2 id="chart-title">Вес тела</h2>
+              <label id="chart-group-field" hidden><span class="visually-hidden">Мышечная группа</span><select id="chart-group"></select></label>
+            </div>
+            <div class="chart-metrics">
+              <div><p>Среднее</p><strong id="chart-average">—</strong></div>
+              <div><p>Разница</p><strong id="chart-delta">—</strong></div>
+            </div>
+            <p id="chart-range" class="subtle"></p>
+            <div id="chart-plot" class="chart-plot"></div>
+            <div class="segmented chart-options chart-periods" role="group" aria-label="Период графика">
+              <button type="button" data-action="chart-period" data-value="7">1Н</button>
+              <button type="button" data-action="chart-period" data-value="30">1М</button>
+              <button type="button" data-action="chart-period" data-value="90">3М</button>
+              <button type="button" data-action="chart-period" data-value="all">Всё</button>
+            </div>
+            <div id="weight-legend" class="chart-legend">
+              <span><i class="legend-actual" aria-hidden="true"></i>Фактический вес</span>
+              <span><i aria-hidden="true"></i>Тренд веса</span>
+            </div>
+          </article>
+          <section class="insights" aria-labelledby="insights-title">
+            <h2 id="insights-title">Аналитика и изменения</h2>
+            <div id="insight-changes" class="card roomy"></div>
+          </section>
+
+          <article class="card roomy coaching-card" aria-labelledby="composition-title">
+            <h2 id="composition-title">Анализ состава и прогресса (14–30 дней)</h2>
+            <div id="composition-result" class="check-result"></div>
+          </article>
+          <article class="card roomy" aria-labelledby="weekly-title"><h2 id="weekly-title">Объём за неделю</h2><p class="subtle">Приоритет — 16–20 подходов, остальные группы — 8–12</p><div id="weekly-list"></div></article>
           <article class="card roomy" aria-labelledby="calendar-title">
             <div class="calendar-head">
               <div><h2 id="calendar-title">Активность</h2><p id="calendar-month" aria-live="polite"></p></div>
@@ -173,7 +221,6 @@
             <div id="calendar-grid" class="calendar-grid" role="group" aria-label="Дни месяца"></div>
             <p class="calendar-legend"><span></span> День тренировки</p>
           </article>
-          <article class="card roomy" aria-labelledby="weekly-title"><h2 id="weekly-title">Объём за неделю</h2><p class="subtle">Приоритет — 16–20 подходов, остальные группы — 8–12</p><div id="weekly-list"></div></article>
           <article class="card roomy coaching-card" aria-labelledby="check-in-title">
             <h2 id="check-in-title">Проверка прогресса недели</h2>
             <form id="weigh-in-form" class="compact-form" novalidate>
@@ -190,21 +237,11 @@
               <button type="button" id="check-in-profile" class="button secondary wide" data-action="nutrition-goals" hidden>Заполнить профиль</button>
             </div>
           </article>
-          <article class="card roomy coaching-card" aria-labelledby="composition-title">
-            <h2 id="composition-title">Анализ состава и прогресса (14–30 дней)</h2>
-            <div id="composition-result" class="check-result"></div>
-          </article>
           <article class="card roomy" aria-labelledby="history-title">
             <h2 id="history-title">История подходов</h2>
             <label id="history-date-field" class="chart-select" hidden>Дата<select id="history-date"></select></label>
             <div id="history-list"></div>
           </article>
-          <article class="card roomy chart-card" aria-labelledby="strength-title">
-            <h2 id="strength-title">Силовые показатели</h2>
-            <label class="chart-select">Мышечная группа<select id="chart-group"></select></label>
-            <div id="strength-charts" class="chart-grid"></div>
-          </article>
-          <article class="card roomy chart-card" aria-labelledby="body-title"><h2 id="body-title">Вес и питание</h2><p class="subtle">Записи за 30 дней</p><div id="body-charts" class="chart-grid"></div></article>
         </div>
       </section>
 
@@ -243,6 +280,11 @@
       <noscript><p class="notice">Для работы Plus Fit включите JavaScript в браузере.</p></noscript>
     </main>
   </div>
+  <aside id="rest-bar" class="rest-bar" aria-label="Таймер отдыха" hidden>
+    <svg class="icon" aria-hidden="true"><use href="#i-timer"></use></svg>
+    <span>Отдых</span><strong id="timer-value" role="timer" aria-label="Осталось времени">0:00</strong>
+    <button id="cancel-timer" type="button" class="button quiet" data-action="cancel-timer">Отменить</button>
+  </aside>
   <nav id="tabbar" class="tabbar" aria-label="Разделы Plus Fit" hidden>
     <div class="tabbar-inner">
       <button type="button" data-tab="today" aria-controls="screen-today"><svg class="icon" aria-hidden="true"><use href="#i-today"></use></svg><span>Сегодня</span></button>
