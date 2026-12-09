@@ -376,17 +376,47 @@
     <p id="food-photo-status" class="subtle" role="status"></p>
     <button type="button" id="food-photo-settings" class="button secondary wide" hidden>Открыть настройки ключа</button>
     <button type="button" id="retry-food-photo" class="button secondary wide" hidden>Выбрать другое фото</button>
-    <form id="food-photo-result" class="compact-form scan-result" data-food-scan novalidate hidden>
-      <label>Название<input name="name" maxlength="80" required></label>
-      <p id="food-photo-details" class="subtle" hidden></p>
-      <div class="field-grid">
-        <label>Калории, ккал<input name="calories" inputmode="numeric" required></label>
-        <label>Белок, г<input name="protein" inputmode="decimal" required></label>
+    <form id="food-photo-result" class="scan-result photo-review" data-food-scan novalidate hidden>
+      <div class="photo-review-body">
+        <label>Название<input name="name" maxlength="80" required></label>
+        <p id="food-photo-details" class="subtle" hidden></p>
+        <ul id="photo-ingredients" class="photo-ingredients" aria-label="Ингредиенты" tabindex="0"></ul>
+        <button type="button" class="button secondary wide" id="photo-ingredient-add"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>Добавить продукт</button>
       </div>
-      <p class="form-error" role="alert" hidden></p>
-      <button type="submit" class="button primary wide">Добавить в дневник</button>
+      <div class="photo-review-footer">
+        <div class="field-grid">
+          <label>Калории, ккал<input name="calories" inputmode="numeric" required></label>
+          <label>Белок, г<input name="protein" inputmode="decimal" required></label>
+        </div>
+        <p class="form-error" role="alert" hidden></p>
+        <div class="photo-review-actions">
+          <button type="submit" class="button primary" value="diary">Добавить в дневник</button>
+          <button type="submit" class="button secondary" value="preset">В пресеты</button>
+        </div>
+      </div>
     </form>
   </dialog>
+  <template id="photo-ingredient-template">
+    <li class="photo-ingredient">
+      <div class="photo-ingredient-info">
+        <strong class="photo-ingredient-name"></strong>
+        <p class="photo-ingredient-macros"></p>
+      </div>
+      <button type="button" class="button quiet square photo-ingredient-remove" data-ingredient-action="remove" aria-label="Удалить ингредиент"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
+      <div class="photo-ingredient-custom" hidden>
+        <label>Название продукта<input data-ingredient-field="name" maxlength="80"></label>
+        <div class="field-grid">
+          <label>Ккал на 100 г<input data-ingredient-field="kcalPer100g" inputmode="decimal"></label>
+          <label>Белок на 100 г<input data-ingredient-field="proteinPer100g" inputmode="decimal"></label>
+        </div>
+      </div>
+      <div class="photo-ingredient-weight">
+        <button type="button" class="button secondary" data-ingredient-action="less">−25</button>
+        <label><input data-ingredient-field="grams" inputmode="numeric" aria-label="Вес в граммах"><span aria-hidden="true">г</span></label>
+        <button type="button" class="button secondary" data-ingredient-action="more">+25</button>
+      </div>
+    </li>
+  </template>
   <template id="profile-fields">
     <form class="card roomy profile-form" novalidate>
       <div class="field-grid">

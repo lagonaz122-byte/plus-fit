@@ -451,3 +451,29 @@ body.with-rest-timer .toast { bottom: calc(var(--bottom) + 119px); }
 .scan-dialog form .form-error { color: var(--red); }
 .scan-source { display: inline-flex; align-items: center; min-height: 44px; margin-top: 3px; color: var(--blue); font-size: .79rem; }
 #food-photo-status, #food-photo-details { white-space: pre-line; overflow-wrap: anywhere; }
+#food-photo-dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
+#food-photo-dialog > .button, #food-photo-dialog > .scan-heading { flex: none; }
+#food-photo-status { max-height: 28vh; overflow-y: auto; }
+.photo-review { display: flex; flex-direction: column; min-height: 0; }
+.photo-review-body { display: flex; flex-direction: column; gap: 7px; min-height: 0; overflow-y: auto; }
+.photo-review-body > * { flex: none; }
+.photo-review-footer { flex: none; display: grid; gap: 7px; padding-top: 9px; }
+.photo-review-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+.photo-review-actions .button { padding-inline: 8px; }
+.photo-ingredients {
+  display: grid; gap: 5px; list-style: none; padding: 2px; margin: 0;
+  min-height: 0; max-height: 36vh; overflow-y: auto; overscroll-behavior: contain;
+}
+.photo-ingredient {
+  display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: center; gap: 3px 4px;
+  border: 1px solid var(--line); border-radius: 10px; padding: 4px 6px; background: var(--fill);
+}
+.photo-ingredient-info { min-width: 0; overflow-wrap: anywhere; }
+.photo-ingredient-name { font-size: .85rem; }
+.photo-ingredient-macros { font-size: .72rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.photo-ingredient-remove .icon { width: 17px; height: 17px; }
+.photo-ingredient-custom { display: grid; grid-column: 1 / -1; gap: 6px; }
+.photo-ingredient-weight { display: grid; grid-column: 1 / -1; grid-template-columns: 48px minmax(0, 1fr) 48px; gap: 4px; padding-bottom: 2px; }
+.photo-ingredient-weight label { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px; }
+.photo-ingredient-weight input:not([type]) { font-size: 16px; margin: 0; text-align: center; }
+.photo-ingredient-weight .button { padding-inline: 3px; }

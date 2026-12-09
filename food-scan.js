@@ -21,6 +21,10 @@
   const photoStatus = $('#food-photo-status');
   const photoDetails = $('#food-photo-details');
   const photoForm = $('#food-photo-result');
+  const photoReviewBody = $('.photo-review-body');
+  const retryPhotoButton = $('#retry-food-photo');
+  const photoIngredientList = $('#photo-ingredients');
+  const photoIngredientTemplate = $('#photo-ingredient-template');
   const photoFile = $('#food-photo-file');
   const keyForm = $('#gemini-key-form');
   const keyInput = $('#gemini-key');
@@ -29,6 +33,7 @@
   let cameraRun = null;
   let barcodeRequest = null;
   let photoRequest = null;
+  let photoIngredients = [];
   let zxingBundle;
   let productCode = null;
 
@@ -420,7 +425,7 @@
       return;
     }
     photoForm.hidden = true;
-    $('#retry-food-photo').hidden = true;
+    retryPhotoButton.hidden = true;
     photoStatus.textContent = 'Добавьте бесплатный API-ключ Gemini в настройках профиля.';
     $('#food-photo-settings').hidden = false;
     if (!photoDialog.open) photoDialog.showModal();
@@ -475,15 +480,109 @@
     const fenced = /^(`{3,}|~{3,})(?:json)?\s*([\s\S]*?)\s*\1$/i.exec(text);
     const inline = /^`([\s\S]+)`$/.exec(text);
     const data = JSON.parse(fenced?.[2] ?? inline?.[1] ?? text);
-    if (!numberIn(data?.calories, 0, 20000) || !numberIn(data?.protein, 0, 1000)) {
+    const name = foodName(data?.name);
+    if (!validFoodName(name)) throw new Error('В ответе отсутствует название блюда.');
+    if (Array.isArray(data.items)) {
+      const items = data.items.map(item => {
+        const ingredientName = foodName(item?.name);
+        if (!validFoodName(ingredientName) || !numberIn(item.grams, 0, 100000) ||
+            !numberIn(item.kcalPer100g, 0, 20000) || !numberIn(item.proteinPer100g, 0, 1000)) {
+          throw new Error('В ответе отсутствуют корректные данные об ингредиентах.');
+        }
+        return { name: ingredientName, grams: item.grams, kcalPer100g: item.kcalPer100g, proteinPer100g: item.proteinPer100g };
+      });
+      return { name, items, details: '' };
+    }
+    if (!numberIn(data.calories, 0, 20000) || !numberIn(data.protein, 0, 1000)) {
       throw new Error('В ответе отсутствует корректная оценка калорий или белка.');
     }
-    const food = { name: foodName(data.name),
-      details: typeof data.details === 'string' ? data.details.trim().slice(0, 400) : '',
-      calories: Math.round(data.calories),
-      protein: Math.round(data.protein * 100) / 100 };
-    if (!validFoodName(food.name) || !validFood(food)) throw new Error('В ответе отсутствует название блюда.');
-    return food;
+    const details = typeof data.details === 'string' ? data.details.trim().slice(0, 400) : '';
+    return { name,
+      items: [{ name, grams: 100, kcalPer100g: data.calories, proteinPer100g: data.protein }],
+      details: [details, 'Для общей оценки исходная порция условно обозначена как 100 г.'].filter(Boolean).join(' '),
+    };
+  }
+
+  function ingredientNumber(value, maximum = 100000) {
+    return nutrient(value, maximum) ?? 0;
+  }
+
+  function ingredientNutrition(item) {
+    const portions = ingredientNumber(item.grams) / 100;
+    return { calories: portions * ingredientNumber(item.kcalPer100g, 20000),
+      protein: portions * ingredientNumber(item.proteinPer100g, 1000) };
+  }
+
+  function updateIngredientRow(row, item) {
+    const name = foodName(item.name) || 'Новый продукт';
+    const { calories, protein } = ingredientNutrition(item);
+    row.querySelector('.photo-ingredient-name').textContent = name;
+    row.querySelector('.photo-ingredient-macros').textContent = pretty(calories) + ' ккал · ' + pretty(protein) + ' г белка';
+    row.querySelector('[data-ingredient-field="grams"]').setAttribute('aria-label', 'Вес в граммах · ' + name);
+    row.querySelector('[data-ingredient-action="less"]').setAttribute('aria-label', 'Уменьшить вес на 25 г · ' + name);
+    row.querySelector('[data-ingredient-action="more"]').setAttribute('aria-label', 'Увеличить вес на 25 г · ' + name);
+    row.querySelector('[data-ingredient-action="remove"]').setAttribute('aria-label', 'Удалить · ' + name);
+  }
+
+  function recalculatePhotoTotals() {
+    const totals = photoIngredients.reduce((sum, item) => {
+      const { calories, protein } = ingredientNutrition(item);
+      return { calories: sum.calories + calories, protein: sum.protein + protein };
+    }, { calories: 0, protein: 0 });
+    photoForm.elements.calories.value = Math.round(totals.calories);
+    photoForm.elements.protein.value = Math.round(totals.protein);
+    formError(photoForm);
+  }
+
+  function renderPhotoIngredients() {
+    const scroll = photoIngredientList.scrollTop;
+    const rows = photoIngredients.map((item, index) => {
+      const row = photoIngredientTemplate.content.firstElementChild.cloneNode(true);
+      row.dataset.ingredientIndex = index;
+      row.querySelector('.photo-ingredient-custom').hidden = !item.custom;
+      row.querySelector('.photo-ingredient-name').hidden = !!item.custom;
+      for (const field of row.querySelectorAll('[data-ingredient-field]')) {
+        field.value = item[field.dataset.ingredientField];
+      }
+      updateIngredientRow(row, item);
+      return row;
+    });
+    photoIngredientList.replaceChildren(...rows);
+    photoIngredientList.hidden = !rows.length;
+    photoIngredientList.scrollTop = scroll;
+    recalculatePhotoTotals();
+  }
+
+  function editPhotoIngredient(event) {
+    const field = event.target.dataset.ingredientField;
+    const row = event.target.closest('[data-ingredient-index]');
+    const item = row && photoIngredients[Number(row.dataset.ingredientIndex)];
+    if (!field || !item || !Object.hasOwn(item, field)) return;
+    item[field] = event.target.value;
+    updateIngredientRow(row, item);
+    if (field !== 'name') recalculatePhotoTotals();
+  }
+
+  function changePhotoIngredient(event) {
+    const button = event.target.closest('[data-ingredient-action]');
+    if (!button) return;
+    const row = button.closest('[data-ingredient-index]');
+    const index = Number(row.dataset.ingredientIndex);
+    const item = photoIngredients[index];
+    if (!item) return;
+    if (button.dataset.ingredientAction === 'remove') {
+      photoIngredients.splice(index, 1);
+      renderPhotoIngredients();
+      const remaining = photoIngredientList.children[Math.min(index, photoIngredients.length - 1)];
+      const focus = remaining?.querySelector('[data-ingredient-action="remove"]') ?? $('#photo-ingredient-add');
+      focus.focus();
+      return;
+    }
+    const delta = button.dataset.ingredientAction === 'more' ? 25 : -25;
+    item.grams = Math.max(0, Math.min(100000, ingredientNumber(item.grams) + delta));
+    row.querySelector('[data-ingredient-field="grams"]').value = item.grams;
+    updateIngredientRow(row, item);
+    recalculatePhotoTotals();
   }
 
   function geminiError(error, key) {
@@ -507,10 +606,10 @@
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: [
           'Визуально оцени размер всей видимой съедобной порции на тарелке. Используй тарелку и знакомые предметы как ориентиры, учитывая ракурс и толщину слоя.',
-          'Определи основные видимые компоненты и прикинь вес каждого в граммах. Не включай посуду и несъедобные части. Отмечай неуверенность в составе или масштабе.',
-          'Оцени суммарные калории и белок всей порции, а не значения на 100 г.',
-          'Верни только JSON: {"name":"Краткое название блюда на русском","details":"Состав и примерный вес компонентов и всей порции в граммах","calories":число,"protein":число}.',
-          'Калории укажи в ккал, белок в граммах. Не добавляй Markdown или текст за пределами JSON.',
+          'Выдели отдельные видимые ингредиенты. Оцени вес каждого ингредиента в граммах для показанной порции, а также его калорийность в ккал и белок в граммах на 100 г в готовом виде.',
+          'Не включай посуду и несъедобные части. Не учитывай составные продукты и их ингредиенты дважды.',
+          'Верни только JSON: {"name":"Общее название блюда на русском","items":[{"name":"Название ингредиента","grams":число,"kcalPer100g":число,"proteinPer100g":число}]}.',
+          'Не добавляй Markdown или текст за пределами JSON.',
         ].join(' ') }] },
         contents: [{ role: 'user', parts: [
           { text: 'Оцени порцию на этом фото.' },
@@ -548,7 +647,8 @@
     photoDetails.textContent = '';
     photoDetails.hidden = true;
     formError(photoForm);
-    $('#retry-food-photo').hidden = true;
+    retryPhotoButton.hidden = true;
+    photoForm.before(retryPhotoButton);
     $('#food-photo-settings').hidden = true;
     photoStatus.textContent = 'Подготавливаем фото…';
     if (!photoDialog.open) photoDialog.showModal();
@@ -559,7 +659,7 @@
       if (photoRequest !== request) return;
       photoRequest = null;
       photoStatus.textContent = 'Не удалось открыть фото. Попробуйте другое изображение, например JPEG или PNG.';
-      $('#retry-food-photo').hidden = false;
+      retryPhotoButton.hidden = false;
       return;
     }
     if (photoRequest !== request || !photoDialog.open) return;
@@ -567,10 +667,13 @@
     try {
       const food = await requestFoodEstimate(data, key, request);
       if (photoRequest !== request || !photoDialog.open) return;
-      fillForm(photoForm, food);
+      photoForm.elements.name.value = food.name;
+      photoIngredients = food.items;
+      renderPhotoIngredients();
       photoDetails.textContent = food.details;
       photoDetails.hidden = !food.details;
-      photoStatus.textContent = 'Это оценка по фото. Уточните порцию и значения перед записью.';
+      photoStatus.textContent = 'Проверьте порции перед записью.';
+      photoReviewBody.append(retryPhotoButton);
       photoForm.hidden = false;
     } catch (error) {
       if (photoRequest !== request || !photoDialog.open) return;
@@ -578,7 +681,7 @@
     } finally {
       if (photoRequest === request) {
         photoRequest = null;
-        $('#retry-food-photo').hidden = false;
+        retryPhotoButton.hidden = false;
       }
     }
   }
@@ -586,6 +689,7 @@
   function closePhoto() {
     photoRequest?.abort();
     photoRequest = null;
+    photoIngredients = [];
     photoFile.value = '';
     if (photoDialog.open) photoDialog.close();
   }
@@ -620,7 +724,7 @@
   barcodeForm.addEventListener('input', updatePortion);
 
   $('#open-food-photo').addEventListener('click', choosePhoto);
-  $('#retry-food-photo').addEventListener('click', choosePhoto);
+  retryPhotoButton.addEventListener('click', choosePhoto);
   $('#close-food-photo').addEventListener('click', closePhoto);
   photoDialog.addEventListener('cancel', closePhoto);
   photoDialog.addEventListener('close', () => {
@@ -636,14 +740,28 @@
     photoFile.value = '';
     void analyzePhoto(file);
   });
-  submitForm(photoForm, () => {
+  photoIngredientList.addEventListener('input', editPhotoIngredient);
+  photoIngredientList.addEventListener('click', changePhotoIngredient);
+  $('#photo-ingredient-add').addEventListener('click', () => {
+    photoIngredients.push({ name: '', grams: 100, kcalPer100g: 150, proteinPer100g: 0, custom: true });
+    renderPhotoIngredients();
+    photoIngredientList.lastElementChild.querySelector('[data-ingredient-field="name"]').focus();
+  });
+  submitForm(photoForm, event => {
     const fields = Object.fromEntries(new FormData(photoForm));
     const food = { name: foodName(fields.name), calories: numeric(fields.calories), protein: numeric(fields.protein) };
     if (!validFoodName(food.name) || !validFood(food)) {
       formError(photoForm, 'Проверьте название, калории и белок.');
       return;
     }
-    if (addNutrition(food.calories, food.protein, food.name)) closePhoto();
+    if (event.submitter?.value === 'preset') {
+      if (!storeFood('presets', food)) return;
+      renderPresets();
+      toast('Порция сохранена в пресеты');
+      closePhoto();
+    } else if (addNutrition(food.calories, food.protein, food.name)) {
+      closePhoto();
+    }
   });
 
   document.addEventListener('visibilitychange', () => {
