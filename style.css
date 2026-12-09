@@ -350,6 +350,13 @@ dialog::backdrop { background: rgb(20 23 34 / .55); }
 .group-chip strong { font-size: .79rem; }
 .group-chip small { font-weight: 650; color: var(--muted); font-variant-numeric: tabular-nums; }
 .group-chip[aria-pressed="true"] { border-color: var(--blue); background: var(--blue-soft); color: var(--blue); }
+.session-plan { display: grid; gap: 5px; padding: 11px 12px; }
+.session-plan h2 { font-size: .88rem; }
+.session-plan-summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 3px 8px; }
+.session-plan-summary strong { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.session-plan :is(.subtle, .session-plan-tip) { font-size: .77rem; }
+.session-plan .meter.is-complete { color: #10B981; }
+.session-plan-tip { color: var(--orange); background: var(--orange-soft); border-radius: 8px; padding: 6px 8px; }
 .exercise-picker { min-width: 0; padding: 10px 12px 4px; }
 .exercise-picker input { font-size: 16px; }
 .exercise-rail { margin: 4px -2px 0; }
@@ -595,6 +602,8 @@ body.with-rest-timer .toast { bottom: calc(var(--bottom) + 119px); }
 [data-theme="baki"] .goal-done .steps-progress::-webkit-progress-value { background: var(--green); }
 [data-theme="baki"] .goal-done .meter::-moz-progress-bar,
 [data-theme="baki"] .goal-done .steps-progress::-moz-progress-bar { background: var(--green); }
+[data-theme="baki"] .session-plan .is-complete::-webkit-progress-value { background: #10B981; }
+[data-theme="baki"] .session-plan .is-complete::-moz-progress-bar { background: #10B981; }
 
 .arena-ring { display: none; }
 [data-theme="baki"] .arena-ring {

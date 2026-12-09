@@ -197,6 +197,16 @@
         </div>
         <div id="training-active" class="screen-stack" hidden>
           <div id="training-groups" class="chip-rail group-rail" role="group" aria-label="Мышечные группы"></div>
+          <article class="card session-plan" aria-labelledby="session-plan-title">
+            <h2 id="session-plan-title">План на сегодня по группе</h2>
+            <div class="session-plan-summary">
+              <strong id="session-plan-count" aria-live="polite"></strong>
+              <span id="session-plan-week" class="subtle"></span>
+            </div>
+            <progress id="session-plan-meter" class="meter" aria-labelledby="session-plan-count"></progress>
+            <p id="session-plan-met" class="subtle" hidden>Недельная норма выполнена — сегодня можно без объёма или 2–3 поддерживающих подхода</p>
+            <p id="session-plan-tip" class="session-plan-tip" hidden>8+ подходов за одну тренировку: дальнейший объём даёт минимум стимула (junk volume)</p>
+          </article>
           <div class="card exercise-picker">
             <label for="training-exercise">Упражнение</label>
             <input id="training-exercise" maxlength="80" autocomplete="off" enterkeyhint="done" placeholder="Название, например: Жим гантелей">

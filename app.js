@@ -272,6 +272,24 @@ function aggregateWeek(rows, day) {
   return counts;
 }
 
+function workoutVolume(rows, day, session) {
+  const before = aggregateWeek(rows.filter(row => row.session !== session), day);
+  const current = new Map();
+  for (const row of rows) {
+    if (row.session === session && !row.warmup) {
+      current.set(row.group, (current.get(row.group) ?? 0) + 1);
+    }
+  }
+  const weekly = new Map(before);
+  for (const [group, count] of current) weekly.set(group, (before.get(group) ?? 0) + count);
+  return { before, current, weekly };
+}
+
+function sessionSetTarget(weeklyTarget, completedBeforeCurrentSession, priority) {
+  const remainingWeekly = Math.max(0, weeklyTarget - completedBeforeCurrentSession);
+  return Math.min(remainingWeekly, priority ? 7 : 6);
+}
+
 function countStreak(days, day) {
   let date = days.has(day) ? day : shiftDay(day, -1);
   let length = 0;
@@ -878,9 +896,25 @@ function renderGroupChips(groups, selected, weekly) {
     chip.setAttribute('aria-pressed', String(group === selected));
     const count = weekly.get(group) ?? 0;
     const { target } = volumeGoal(state.profile, group);
-    chip.querySelector('small').textContent = count + '/' + target;
+    chip.querySelector('small').textContent = count + '/' + target + ' нед.';
     setGoalCompletion(chip, count >= target);
   }
+}
+
+function renderSessionPlan(group, volume) {
+  const { target: weeklyTarget, priority } = volumeGoal(state.profile, group);
+  const completed = volume.current.get(group) ?? 0;
+  const target = sessionSetTarget(weeklyTarget, volume.before.get(group) ?? 0, priority);
+  const weeklyCount = volume.weekly.get(group) ?? 0;
+  const label = $('#session-plan-count');
+  const summary = 'Сегодня: ' + completed + ' / ' + target + ' подх.';
+  if (label.textContent !== summary) label.textContent = summary;
+  $('#session-plan-week').textContent = 'За неделю: ' + weeklyCount + ' / ' + weeklyTarget + ' подх.';
+  const meter = $('#session-plan-meter');
+  setMeter(meter, target ? completed : 1, target || 1);
+  meter.classList.toggle('is-complete', completed >= target);
+  $('#session-plan-met').hidden = target > 0;
+  $('#session-plan-tip').hidden = completed <= 8;
 }
 
 function previousSetText(row) {
@@ -1123,8 +1157,9 @@ function renderTraining() {
   const group = trainingGroup(state);
   const exercise = active.draft?.exercises?.[group] ?? '';
   const slot = exerciseSlot(group, exercise);
-  const rows = visibleSets(state);
-  renderGroupChips(groups, group, aggregateWeek(rows, day));
+  const volume = workoutVolume(visibleSets(state), day, active.id);
+  renderGroupChips(groups, group, volume.weekly);
+  renderSessionPlan(group, volume);
   const form = $('#set-form');
   const input = $('#training-exercise');
   if ((document.activeElement !== input || form.elements.group.value !== group) && input.value !== exercise) {
