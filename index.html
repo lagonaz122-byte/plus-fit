@@ -211,7 +211,7 @@
             <h2 id="composition-title">Анализ состава и прогресса (14–30 дней)</h2>
             <div id="composition-result" class="check-result"></div>
           </article>
-          <article class="card roomy" aria-labelledby="weekly-title"><h2 id="weekly-title">Объём за неделю</h2><p class="subtle">Приоритет — 16–20 подходов, остальные группы — 8–12</p><div id="weekly-list"></div></article>
+          <article class="card roomy" aria-labelledby="weekly-title"><h2 id="weekly-title">Объём за неделю</h2><p id="weekly-description" class="subtle"></p><div id="weekly-list"></div></article>
           <article class="card roomy" aria-labelledby="calendar-title">
             <div class="calendar-head">
               <div><h2 id="calendar-title">Активность</h2><p id="calendar-month" aria-live="polite"></p></div>
@@ -331,7 +331,8 @@
       <label>Уровень активности<select name="activity" required>
         <option value="low">Преимущественно сидячий день</option><option value="light">Лёгкая активность</option><option value="medium">Умеренная активность</option><option value="high">Высокая активность</option><option value="veryHigh">Очень высокая активность</option>
       </select></label>
-      <label>Цель<select name="goal" required><option value="maintain">Поддержание</option><option value="lose">Похудение (−15%)</option><option value="gain">Набор массы (+10%)</option></select></label>
+      <label>Цель<select name="goal" aria-describedby="goal-training-hint" required><option value="maintain">Поддержание</option><option value="lose">Похудение (−15%)</option><option value="gain">Набор массы (+10%)</option></select></label>
+      <p class="subtle" id="goal-training-hint" aria-live="polite"></p>
       <fieldset><legend>Фокус тренировок</legend><div class="segmented focus-options">
         <label><input type="radio" name="focus" value="whole" checked><span>Всё тело</span></label>
         <label><input type="radio" name="focus" value="upper"><span>Без низа тела</span></label>

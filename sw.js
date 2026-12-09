@@ -1,7 +1,7 @@
 'use strict';
 
 const CACHE_PREFIX = 'plus-fit-shell-';
-const CACHE_NAME = CACHE_PREFIX + 'v5';
+const CACHE_NAME = CACHE_PREFIX + 'v6';
 const SCOPE = new URL(self.registration.scope);
 const files = ['./index.html', './style.css', './app.js', './manifest.json',
   './icon-180.png', './icon-192.png', './icon-512.png'];
