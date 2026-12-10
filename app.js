@@ -8,6 +8,7 @@ const GROUPS = [
 const GROUP_NAMES = new Map(GROUPS);
 const CORE_ALIASES = new Set(['кор', 'пресс/кор', 'пресс', 'abs']);
 const DEFAULT_FREQUENCY = 4;
+const MAX_SESSION_SETS = 8;
 const TRAINING_SPLITS = {
   3: [
     ['chest', 'back', 'shoulders'],
@@ -74,7 +75,7 @@ const WEEKLY_VOLUME = {
 function emptyState() {
   return { version: 1, profile: null, nutrition: [], sets: [], weights: [], active: null,
     settings: { theme: 'dark', sound: true, stepGoal: DEFAULT_STEP_GOAL, freq: DEFAULT_FREQUENCY, splitDay: 1 },
-    completedWorkouts: {},
+    completedWorkouts: {}, weekPlan: null,
     lastCheckIn: null, notes: {}, exerciseNames: {}, repRanges: {}, presets: [], steps: {}, cardio: [], barcodeProducts: {} };
 }
 
@@ -276,6 +277,22 @@ function validCardio(row) {
     && (row.calories === null || numberIn(row.calories, 0, MAX_CARDIO_CALORIES, true));
 }
 
+function validWeekPlan(plan) {
+  if (!plan || !validDay(plan.week) || weekStart(plan.week) !== plan.week || ![3, 4].includes(plan.freq)) return false;
+  const { order, additions, freq } = plan;
+  return Array.isArray(order) && order.length <= freq && new Set(order).size === order.length
+    && order.every(slot => numberIn(slot, 1, freq, true))
+    && validMap(additions, (slot, groups) => order.map(String).includes(slot)
+      && Array.isArray(groups) && new Set(groups).size === groups.length
+      && groups.every(group => GROUP_NAMES.has(group)));
+}
+
+function validActivePlan(plan) {
+  return plan && validDay(plan.week) && weekStart(plan.week) === plan.week
+    && (plan.slot === null || numberIn(plan.slot, 1, 4, true))
+    && validMap(plan.targets, (group, count) => GROUP_NAMES.has(group) && numberIn(count, 0, MAX_SESSION_SETS, true));
+}
+
 function validState(data) {
   if (!data || data.version !== 1 || (data.profile !== null && !validProfile(data.profile))) return false;
   const { nutrition, sets, weights, active, settings } = data;
@@ -286,6 +303,7 @@ function validState(data) {
     && (!Object.hasOwn(settings, 'splitDay') || numberIn(settings.splitDay, 1, settings.freq ?? DEFAULT_FREQUENCY, true))
     && (!Object.hasOwn(data, 'completedWorkouts') || validMap(data.completedWorkouts,
       (session, date) => validId(session) && validDay(date)))
+    && (!Object.hasOwn(data, 'weekPlan') || data.weekPlan === null || validWeekPlan(data.weekPlan))
     && (!Object.hasOwn(data, 'lastCheckIn') || data.lastCheckIn === null || validDay(data.lastCheckIn))
     && (!Object.hasOwn(data, 'notes') || validMap(data.notes, (key, value) =>
       validExerciseSlot(key) && typeof value === 'string' && value.length <= MAX_NOTE_LENGTH))
@@ -308,6 +326,7 @@ function validState(data) {
     && (active === null || (active && validId(active.id) && validTimestamp(active.startedAt)
       && (active.timerEnd === null || validTimestamp(active.timerEnd))
       && (!Object.hasOwn(active, 'shortWorkout') || typeof active.shortWorkout === 'boolean')
+      && (!Object.hasOwn(active, 'plan') || validActivePlan(active.plan))
       && (!Object.hasOwn(active, 'draft') || validTrainingDraft(active.draft))));
 }
 
@@ -383,15 +402,21 @@ function aggregateWeek(rows, day) {
 }
 
 function workoutVolume(rows, day, session) {
-  const before = aggregateWeek(rows.filter(row => row.session !== session), day);
+  const start = weekStart(day);
+  const end = shiftDay(start, 6);
+  const before = new Map();
   const current = new Map();
+  const weekly = new Map();
   for (const row of rows) {
-    if (row.session === session && !row.warmup) {
-      current.set(row.group, (current.get(row.group) ?? 0) + 1);
+    if (row.warmup) continue;
+    const active = row.session === session;
+    const { group } = row;
+    if (active) current.set(group, (current.get(group) ?? 0) + 1);
+    if (row.day >= start && row.day <= end) {
+      weekly.set(group, (weekly.get(group) ?? 0) + 1);
+      if (!active) before.set(group, (before.get(group) ?? 0) + 1);
     }
   }
-  const weekly = new Map(before);
-  for (const [group, count] of current) weekly.set(group, (before.get(group) ?? 0) + count);
   return { before, current, weekly };
 }
 
@@ -408,17 +433,85 @@ function completedWorkoutsThisWeek(data, day) {
   return [...dates].filter(([session, date]) => session !== active && date >= start && date <= end).length;
 }
 
-function splitGroups(data) {
+function splitQueue(data, date, completed = completedWorkoutsThisWeek(data, date)) {
+  const week = weekStart(date);
   const { freq, splitDay } = data.settings;
-  const groups = TRAINING_SPLITS[freq][splitDay - 1];
-  return splitDay === freq && data.profile?.focus !== 'upper' ? [...groups, 'legs'] : groups;
+  const count = Math.max(0, freq - completed);
+  const saved = data.weekPlan;
+  if (saved?.week === week && saved.freq === freq) {
+    return withSplitOrder(saved, saved.order.slice(0, count));
+  }
+  const order = Array.from({ length: count }, (_, index) => (splitDay - 1 + index) % freq + 1);
+  return { week, freq, order, additions: {} };
 }
 
-function sessionSetTarget(weeklyTarget, completedBeforeCurrentSession, remainingSessions, shortWorkout = false) {
-  const remainingWeekly = Math.max(0, weeklyTarget - completedBeforeCurrentSession);
-  if (!remainingWeekly) return 0;
-  const target = Math.max(1, Math.min(8, Math.ceil(remainingWeekly / remainingSessions)));
+function withSplitOrder(queue, order) {
+  const additions = Object.fromEntries(order.filter(slot => queue.additions[slot]).map(slot => [slot, queue.additions[slot]]));
+  return { ...queue, order, additions };
+}
+
+function splitGroups(data, queue, slot) {
+  const groups = new Set([...TRAINING_SPLITS[queue.freq][slot - 1], ...(queue.additions[slot] ?? [])]);
+  if (data.profile?.focus === 'upper') groups.delete('legs');
+  else if (slot === queue.freq) groups.add('legs');
+  return [...groups];
+}
+
+function allocateSplit(data, queue, order, remaining) {
+  const slots = order.map(slot => ({ slot, groups: splitGroups(data, queue, slot), targets: {}, total: 0 }));
+  const leftovers = new Map(remaining);
+  for (const [group, count] of remaining) {
+    const assigned = slots.filter(day => day.groups.includes(group));
+    let left = count;
+    for (const [index, day] of assigned.entries()) {
+      const target = Math.min(MAX_SESSION_SETS, Math.ceil(left / (assigned.length - index)));
+      day.targets[group] = target;
+      day.total += target;
+      left -= target;
+    }
+    leftovers.set(group, left);
+  }
+  return { slots, leftovers };
+}
+
+function expressTarget(target, shortWorkout) {
   return shortWorkout ? Math.min(target, Math.max(2, Math.round(target * .6))) : target;
+}
+
+function weeklySplit(data, date) {
+  const completed = completedWorkoutsThisWeek(data, date);
+  const queue = splitQueue(data, date, completed);
+  const { active } = data;
+  const volume = workoutVolume(visibleSets(data), date, active?.id);
+  const remaining = new Map(visibleGroups(data.profile).map(([group]) =>
+    [group, Math.max(0, volumeGoal(data.profile, group).target - (volume.weekly.get(group) ?? 0))]));
+
+  let current = active?.plan ?? null;
+  if (active && !current) {
+    const before = new Map([...remaining.keys()].map(group =>
+      [group, Math.max(0, volumeGoal(data.profile, group).target - (volume.before.get(group) ?? 0))]));
+    const [day] = allocateSplit(data, queue, queue.order, before).slots;
+    current = { week: queue.week, slot: day?.slot ?? null, targets: day?.targets ?? {} };
+  }
+
+  let order = queue.order;
+  if (current?.slot != null) {
+    order = order.includes(current.slot) ? order.filter(slot => slot !== current.slot) : order.slice(0, -1);
+  }
+  if (current?.week === queue.week && current.slot !== null) {
+    for (const [group, count] of remaining) {
+      const expected = expressTarget(current.targets[group] ?? 0, active.shortWorkout);
+      const logged = (volume.weekly.get(group) ?? 0) - (volume.before.get(group) ?? 0);
+      remaining.set(group, Math.max(0, count - Math.max(0, expected - logged)));
+    }
+  }
+  const { slots, leftovers } = allocateSplit(data, queue, order, remaining);
+  const shortages = [...leftovers].filter(([, count]) => count > 0).map(([group, count]) => {
+    const day = slots.filter(slot => !slot.groups.includes(group)).reduce((best, slot) =>
+      !best || slot.total < best.total ? slot : best, null);
+    return { group, count, slot: day?.slot ?? null };
+  });
+  return { queue, completed, current, slots, shortages, volume };
 }
 
 function countStreak(days, day) {
@@ -646,6 +739,7 @@ let backgroundRequest = 0;
 let highlightedSet = null;
 let workoutRecap;
 let sessionToCancel = null;
+let splitTransfer = null;
 const CHARTS = {
   weight: ['Вес тела', 'кг'],
   tonnage: ['Силовой тоннаж', 'кг'],
@@ -1078,7 +1172,7 @@ function renderCardio() {
 
 function renderToday() {
   const rows = visibleSets(state);
-  renderSplitPlan($('#today-split'), splitGroups(state));
+  renderSplitPlan($('#today-split'), weeklySplit(state, day));
   $('#start-label').textContent = state.active ? 'Продолжить тренировку' : 'Начать тренировку';
   const food = state.nutrition.filter(row => row.day === day).sort((a, b) => b.at - a.at);
   const totals = food.reduce((sum, row) => ({ calories: sum.calories + row.calories,
@@ -1148,19 +1242,47 @@ function renderHistorySets(rows) {
     : emptyMessage('Подходов пока нет.');
 }
 
-function renderSplitPlan(panel, groups) {
-  const { freq, splitDay } = state.settings;
-  panel.querySelector('.split-heading').textContent = 'Сплит · День ' + splitDay + ' из ' + freq;
+function splitTargetText(groups, targets, shortWorkout = false) {
+  return groups.map(group => GROUP_NAMES.get(group) + ' ' + expressTarget(targets[group], shortWorkout)).join(' · ');
+}
+
+function renderSplitPlan(panel, plan) {
+  const { queue, completed, current, slots, shortages } = plan;
+  const next = slots[0];
+  const slot = current ? current.slot : next?.slot;
+  panel.querySelector('.split-heading').textContent = slot
+    ? (current ? 'Сейчас · День ' + slot : 'Следующая · День ' + slot + ' из ' + queue.freq)
+    : (current ? 'Дополнительная тренировка' : 'План тренировок выполнен');
+  const targets = current?.targets ?? next?.targets;
+  const groups = current ? visibleGroups(state.profile).map(([group]) => group)
+    .filter(group => Object.hasOwn(current.targets, group)) : next?.groups;
+  const summary = groups?.length ? splitTargetText(groups, targets, state.active?.shortWorkout) + ' подх.' : '';
   const label = panel.querySelector('.split-groups');
-  const groupNames = groups.map(group => GROUP_NAMES.get(group)).join(' · ');
-  if (label.textContent !== groupNames) label.textContent = groupNames;
+  if (label.textContent !== summary) label.textContent = summary;
+  panel.querySelector('.split-completed').textContent = 'За неделю завершено: ' + completed + ' из ' + queue.freq
+    + (current && next ? ' · Следующая: день ' + next.slot : '');
+
   const days = panel.querySelector('.split-days');
-  if (days.children.length !== freq) {
-    days.innerHTML = TRAINING_SPLITS[freq].map((_, index) =>
-      '<button class="button secondary" type="button" data-action="split-day" data-value="' + (index + 1)
-      + '">День ' + (index + 1) + '</button>').join('');
+  const dayRows = slots.map(day => '<li><button class="button secondary" type="button" data-action="split-day" data-value="'
+    + day.slot + '" aria-pressed="' + (day === next) + '" aria-label="Сделать следующим день ' + day.slot + '">День '
+    + day.slot + '</button><span>' + splitTargetText(day.groups, day.targets) + ' подх.</span></li>').join('');
+  if (days.dataset.rows !== dayRows) {
+    days.innerHTML = dayRows;
+    days.dataset.rows = dayRows;
   }
-  for (const button of days.children) button.setAttribute('aria-pressed', String(Number(button.dataset.value) === splitDay));
+  const detail = panel.querySelector('.split-shortages');
+  const shortageRows = shortages.map(({ group, count, slot }) => '<li><span>' + GROUP_NAMES.get(group)
+    + ' · вне плана: ' + count + ' подх.</span>' + (slot === null ? ''
+      : '<button type="button" class="button secondary" data-action="split-transfer" data-value="' + group
+      + '" aria-label="Добавить группу ' + GROUP_NAMES.get(group) + ' в день ' + slot + '">В день ' + slot + '</button>')
+    + '</li>').join('');
+  if (detail.dataset.rows !== shortageRows) {
+    detail.innerHTML = shortageRows;
+    detail.dataset.rows = shortageRows;
+  }
+  const week = panel.querySelector('.split-week');
+  week.hidden = !slots.length && !shortages.length;
+  week.querySelector('summary').textContent = shortages.length ? 'План недели · есть подходы вне плана' : 'План недели';
 }
 
 function renderGroupChips(groups, selected, weekly, planned) {
@@ -1186,24 +1308,26 @@ function renderGroupChips(groups, selected, weekly, planned) {
   }
 }
 
-function renderSessionPlan(group, volume) {
+function renderSessionPlan(group, volume, current) {
   const { target: weeklyTarget } = volumeGoal(state.profile, group);
   const completed = volume.current.get(group) ?? 0;
   const shortWorkout = state.active.shortWorkout === true;
-  const remainingSessions = Math.max(1, state.settings.freq - completedWorkoutsThisWeek(state, day));
-  const target = sessionSetTarget(weeklyTarget, volume.before.get(group) ?? 0, remainingSessions, shortWorkout);
+  const planned = Object.hasOwn(current.targets, group);
+  const target = expressTarget(current.targets[group] ?? 0, shortWorkout);
   const weeklyCount = volume.weekly.get(group) ?? 0;
   const sets = $('#session-plan-sets');
-  const count = completed + ' / ' + target;
+  const count = planned ? completed + ' / ' + target : String(completed);
   if (sets.textContent !== count) sets.textContent = count;
   $('#session-plan-week').textContent = 'За неделю: ' + weeklyCount + ' / ' + weeklyTarget + ' подх.';
   const meter = $('#session-plan-meter');
+  meter.hidden = !planned;
   setMeter(meter, target ? completed : 1, target || 1);
-  meter.closest('.session-plan').classList.toggle('is-complete', completed >= target);
+  meter.closest('.session-plan').classList.toggle('is-complete', planned && completed >= target);
   $('#short-workout').checked = shortWorkout;
   $('#short-workout-hint').hidden = !shortWorkout;
-  $('#session-plan-met').hidden = target > 0;
-  $('#session-plan-tip').hidden = completed <= 8;
+  $('#session-plan-unplanned').hidden = planned;
+  $('#session-plan-met').hidden = !planned || target > 0;
+  $('#session-plan-tip').hidden = completed <= MAX_SESSION_SETS;
 }
 
 function previousSetText(row) {
@@ -1436,8 +1560,8 @@ function rirCue(group) {
 
 function renderTraining() {
   const active = state.active;
-  const planned = splitGroups(state);
-  renderSplitPlan($('#training-split'), planned);
+  const plan = weeklySplit(state, day);
+  renderSplitPlan($('#training-split'), plan);
   $('#training-empty').hidden = !!active;
   $('#training-active').hidden = !active;
   $('#cancel-workout-top').hidden = !active;
@@ -1449,9 +1573,8 @@ function renderTraining() {
   const group = trainingGroup(state);
   const exercise = active.draft?.exercises?.[group] ?? '';
   const slot = exerciseSlot(group, exercise);
-  const volume = workoutVolume(visibleSets(state), day, active.id);
-  renderGroupChips(groups, group, volume.weekly, planned);
-  renderSessionPlan(group, volume);
+  renderGroupChips(groups, group, plan.volume.weekly, Object.keys(plan.current.targets));
+  renderSessionPlan(group, plan.volume, plan.current);
   const form = $('#set-form');
   const input = $('#training-exercise');
   if ((document.activeElement !== input || form.elements.group.value !== group) && input.value !== exercise) {
@@ -2050,10 +2173,14 @@ function applyCheckIn() {
 }
 
 function startTraining() {
-  if (!state.active && !commit(latest => latest.active ? latest : ({
-    ...latest, active: { id: id(), startedAt: Date.now(), timerEnd: null,
-      draft: { group: splitGroups(latest)[0], inputs: {} } },
-  }))) return;
+  if (!state.active && !commit(latest => {
+    if (latest.active) return latest;
+    const now = Date.now();
+    const { queue, slots: [next] } = weeklySplit(latest, localDay(now));
+    const plan = { week: queue.week, slot: next?.slot ?? null, targets: next?.targets ?? {} };
+    return { ...latest, weekPlan: queue, active: { id: id(), startedAt: now, timerEnd: null, plan,
+      draft: { group: next?.groups[0] ?? trainingGroup(latest), inputs: {} } } };
+  })) return;
   show('training', true);
   updateWakeLock();
 }
@@ -2105,9 +2232,13 @@ function finishTraining() {
     const now = Date.now();
     recap = buildWorkoutRecap(latest, now);
     const { freq, splitDay } = latest.settings;
-    return { ...latest, active: null,
-      completedWorkouts: { ...latest.completedWorkouts, [session]: localDay(now) },
-      settings: { ...latest.settings, splitDay: splitDay % freq + 1 },
+    const date = localDay(now);
+    const queue = splitQueue(latest, date);
+    const slot = latest.active.plan ? latest.active.plan.slot : queue.order[0];
+    const order = queue.order.includes(slot) ? queue.order.filter(day => day !== slot) : queue.order.slice(0, -1);
+    return { ...latest, active: null, weekPlan: withSplitOrder(queue, order),
+      completedWorkouts: { ...latest.completedWorkouts, [session]: date },
+      settings: { ...latest.settings, splitDay: order[0] ?? (slot ? slot % freq + 1 : splitDay) },
     };
   })) return;
   pendingBeep = 0;
@@ -2168,15 +2299,68 @@ function setShortWorkout(enabled) {
 
 function setTrainingFrequency(freq) {
   if (!Object.hasOwn(TRAINING_SPLITS, freq)) return;
-  commit(latest => ({ ...latest, settings: { ...latest.settings, freq,
-    splitDay: Math.min(latest.settings.splitDay, freq) } }));
+  commit(latest => {
+    if (latest.settings.freq === freq) return null;
+    const date = localDay();
+    const active = keepActivePlan(latest.active, weeklySplit(latest, date).current);
+    return { ...latest, active, weekPlan: null, settings: { ...latest.settings, freq,
+      splitDay: Math.min(latest.settings.splitDay, freq) } };
+  });
   fillForm($('#profile-data'), { freq: state.settings.freq });
 }
 
-function selectSplitDay(splitDay) {
+function keepActivePlan(active, plan) {
+  return active && !active.plan ? { ...active, plan } : active;
+}
+
+function selectSplitDay(splitDay, panel) {
   syncDay();
-  if (commit(latest => numberIn(splitDay, 1, latest.settings.freq, true)
-      ? { ...latest, settings: { ...latest.settings, splitDay } } : null)) render();
+  if (!commit(latest => {
+    const { queue, current, slots } = weeklySplit(latest, localDay());
+    const pending = slots.map(day => day.slot);
+    if (!pending.includes(splitDay) || pending[0] === splitDay) return null;
+    const reserved = queue.order.filter(slot => !pending.includes(slot));
+    const order = [...reserved, splitDay, ...pending.filter(slot => slot !== splitDay)];
+    return { ...latest, active: keepActivePlan(latest.active, current), weekPlan: withSplitOrder(queue, order),
+      settings: { ...latest.settings, splitDay: order[0] } };
+  })) return;
+  render();
+  panel?.querySelector('[data-action="split-day"][aria-pressed="true"]')?.focus({ preventScroll: true });
+}
+
+function offerSplitTransfer(group) {
+  syncDay();
+  const { queue, shortages } = weeklySplit(state, day);
+  const offer = shortages.find(item => item.group === group && item.slot !== null);
+  if (!offer) return;
+  const dialog = $('#split-transfer');
+  if (dialog.open) return;
+  splitTransfer = { ...offer, week: queue.week };
+  $('#split-transfer-description').textContent = GROUP_NAMES.get(group) + ' · вне плана: ' + offer.count
+    + ' подх. Добавить группу в день ' + offer.slot + '?';
+  dialog.returnValue = 'cancel';
+  dialog.showModal();
+}
+
+function addSplitTransfer(offer) {
+  let changed = false;
+  if (commit(latest => {
+    const { queue, current, shortages } = weeklySplit(latest, localDay());
+    const valid = offer.week === queue.week && shortages.some(item =>
+      item.group === offer.group && item.slot === offer.slot && item.count === offer.count);
+    if (!valid) {
+      changed = true;
+      return null;
+    }
+    const additions = { ...queue.additions, [offer.slot]: [...(queue.additions[offer.slot] ?? []), offer.group] };
+    return { ...latest, active: keepActivePlan(latest.active, current), weekPlan: { ...queue, additions } };
+  })) {
+    render();
+    toast(GROUP_NAMES.get(offer.group) + ' · добавлено в день ' + offer.slot);
+  } else if (changed) {
+    render();
+    toast('План изменился. Проверьте новое предложение.');
+  }
 }
 
 function saveRepRange(range) {
@@ -2477,7 +2661,8 @@ function onClick(event) {
       break;
     }
     case 'training-group': selectTrainingGroup(value); break;
-    case 'split-day': selectSplitDay(Number(value)); break;
+    case 'split-day': selectSplitDay(Number(value), button.closest('.split-plan')); break;
+    case 'split-transfer': offerSplitTransfer(value); break;
     case 'training-exercise': selectTrainingExercise(value); break;
     case 'new-exercise':
       if (selectTrainingExercise('')) $('#training-exercise').focus();
@@ -2661,6 +2846,12 @@ if (window.top === window.self) {
     const session = sessionToCancel;
     sessionToCancel = null;
     if (target.returnValue === 'discard') cancelTraining(session, true);
+  });
+  $('#split-transfer').addEventListener('close', ({ target }) => {
+    if (target.open) return;
+    const offer = splitTransfer;
+    splitTransfer = null;
+    if (target.returnValue === 'add' && offer) addSplitTransfer(offer);
   });
   $('#training-exercise').addEventListener('blur', ({ target }) => selectTrainingExercise(target.value));
   $('#training-exercise').addEventListener('keydown', event => {

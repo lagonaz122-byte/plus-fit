@@ -387,9 +387,19 @@ dialog::backdrop { background: rgb(20 23 34 / .55); }
 #today-split { margin-block: 9px 12px; }
 #training-split { margin-bottom: 12px; padding: 11px 12px; }
 .split-heading { font-size: .9rem; }
-.split-groups { color: var(--muted); font-size: .83rem; }
-.split-days { display: flex; flex-wrap: wrap; gap: 5px; }
-.split-days .button { border-radius: 999px; padding: 4px 8px; font-size: .76rem; white-space: nowrap; }
+.split-groups, .split-completed { color: var(--muted); font-size: .83rem; }
+.split-completed { font-variant-numeric: tabular-nums; }
+.split-week { border-top: 1px solid var(--line); }
+.split-week summary { min-height: 44px; line-height: 44px; cursor: pointer; font-size: .82rem; font-weight: 730; }
+.split-days, .split-shortages { list-style: none; margin: 0; padding: 0; }
+.split-days li, .split-shortages li {
+  display: flex; align-items: center; gap: 8px; min-height: 44px; padding-block: 4px;
+  border-top: 1px solid var(--line);
+}
+.split-days li span, .split-shortages li span { flex: 1; min-width: 0; font-size: .78rem; }
+.split-days li span { color: var(--muted); }
+.split-shortages li span { color: var(--orange); }
+.split-week li .button { flex: none; border-radius: 999px; padding: 4px 8px; font-size: .76rem; white-space: nowrap; }
 .split-days .button[aria-pressed="true"] { color: var(--text); border-color: var(--split-accent); background: var(--blue-soft); }
 .group-chip.is-planned strong::before {
   content: ""; display: inline-block; width: 6px; height: 6px; margin-inline-end: 4px;

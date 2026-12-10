@@ -133,7 +133,12 @@
             <section id="today-split" class="split-plan" aria-labelledby="today-split-title">
               <h3 id="today-split-title" class="split-heading"></h3>
               <p class="split-groups" aria-live="polite"></p>
-              <div class="split-days" role="group" aria-label="День тренировочного сплита"></div>
+              <p class="split-completed"></p>
+              <details class="split-week">
+                <summary>План недели</summary>
+                <ol class="split-days" aria-label="Оставшиеся дни сплита"></ol>
+                <ul class="split-shortages" aria-label="Подходы вне плана"></ul>
+              </details>
             </section>
             <button type="button" class="button primary wide start-training" data-action="start"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg><span id="start-label">Начать тренировку</span></button>
           </article>
@@ -233,7 +238,12 @@
         <section id="training-split" class="card split-plan" aria-labelledby="training-split-title">
           <h2 id="training-split-title" class="split-heading"></h2>
           <p class="split-groups" aria-live="polite"></p>
-          <div class="split-days" role="group" aria-label="День тренировочного сплита"></div>
+          <p class="split-completed"></p>
+          <details class="split-week">
+            <summary>План недели</summary>
+            <ol class="split-days" aria-label="Оставшиеся дни сплита"></ol>
+            <ul class="split-shortages" aria-label="Подходы вне плана"></ul>
+          </details>
         </section>
         <div id="training-empty" class="card roomy empty-stack" hidden>
           <div class="section-icon training"><svg class="icon" aria-hidden="true"><use href="#i-training"></use></svg></div>
@@ -249,6 +259,7 @@
               <label class="short-workout-pill"><input type="checkbox" id="short-workout"><span>Мало времени (−40%)</span></label>
             </div>
             <p id="session-plan-count" class="session-plan-count" aria-live="polite" aria-atomic="true"><span class="session-plan-today">Сегодня:</span> <strong id="session-plan-sets"></strong> <span class="session-plan-unit">подх.</span></p>
+            <p id="session-plan-unplanned" class="subtle" hidden>Группа вне плана на эту тренировку</p>
             <p id="session-plan-week" class="subtle"></p>
             <p id="short-workout-hint" class="subtle" hidden>Экспресс-режим: сокращённый объём для поддержания стимула при нехватке времени</p>
             <p id="session-plan-met" class="subtle" hidden>Недельная норма выполнена — сегодня можно без объёма или 2–3 поддерживающих подхода</p>
@@ -476,6 +487,16 @@
   </div>
   </div>
   <input type="file" id="import-file" accept=".json,application/json" hidden>
+  <dialog id="split-transfer" aria-labelledby="split-transfer-title" aria-describedby="split-transfer-description">
+    <form method="dialog">
+      <h2 id="split-transfer-title">Добавить группу в план?</h2>
+      <p id="split-transfer-description"></p>
+      <div class="dialog-actions">
+        <button type="submit" class="button secondary" value="cancel" autofocus>Отмена</button>
+        <button type="submit" class="button primary" value="add">Добавить</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="cancel-workout-confirm" aria-labelledby="cancel-workout-title" aria-describedby="cancel-workout-description">
     <form method="dialog">
       <h2 id="cancel-workout-title">Отменить тренировку?</h2>
