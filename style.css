@@ -181,6 +181,8 @@ legend { padding: 0 0 4px; }
 .segmented input:focus-visible + span, .toggle input:focus-visible + .switch { outline: 2px solid var(--blue); outline-offset: -2px; }
 .focus-options { display: grid; }
 .focus-options span { justify-items: start; padding-inline: 9px; }
+.experience-options span { display: flex; flex-direction: column; justify-content: center; gap: 1px; }
+.experience-options small { font-size: .73rem; font-weight: 500; }
 .form-error { color: var(--red); font-size: .85rem; }
 .notice { padding: 12px; border-radius: 13px; margin-bottom: 12px; background: var(--fill); }
 .notice.error { color: var(--red); background: var(--red-soft); }

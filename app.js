@@ -29,7 +29,14 @@ const GOALS = {
   maintain: { calories: 0, protein: 1.9, weekly: 0, label: 'Поддержание / Рекомпозиция' },
   bulk_lean: { calories: 250, protein: 1.8, weekly: .25, label: 'Чистый набор массы' },
 };
+const ADVANCED_BULK = { ...GOALS.bulk_lean, calories: 200, weekly: .175, pace: [.15, .2] };
 const LEGACY_GOALS = { cut: 'cut_mild', lose: 'cut_mild', bulk: 'bulk_lean', gain: 'bulk_lean' };
+const DEFAULT_EXPERIENCE = 'advanced';
+const TRAINING_EXPERIENCES = {
+  novice: { label: 'Новичок', priority: [11, 12, 11], base: [8, 10, 9], minimalLegs: [4, 5, 4] },
+  intermediate: { label: 'Средний', priority: [14, 15, 15], base: [10, 13, 12], minimalLegs: [4, 6, 5] },
+  advanced: { label: 'Опытный', priority: [16, 18, 17], base: [10, 12, 11], minimalLegs: [5, 6, 6] },
+};
 const FOCUS_MODES = ['whole', 'upper_min_legs', 'upper'];
 const MAX_PRIORITIES = 3;
 const CALORIE_FLOORS = { male: 1500, female: 1200 };
@@ -52,6 +59,7 @@ const DEFAULT_STEP_GOAL = 8000;
 const MAX_STEPS = 999999;
 const MAX_NOTE_LENGTH = 1000;
 const MAX_SET_INPUT_LENGTH = 24;
+const MAX_SET_WEIGHT = 1000;
 const MAX_CARDIO_MINUTES = 1440;
 const MAX_CARDIO_CALORIES = 100000;
 // Справочные MET из Adult Compendium 2024: 12020, 01019, 15425, 17190, 02064.
@@ -63,13 +71,11 @@ const CARDIO_TYPES = {
   other: { name: 'Другое', met: 3.8 },
 };
 const REST_SOUND_WINDOW = 15000;
-const WEEKLY_VOLUME = {
-  base: { low: 10, high: 14, target: 12 },
-  chest: { low: 8, high: 10, target: 9 },
-  back: { low: 12, high: 14, target: 14 },
-  core: { low: 6, high: 10, target: 8 },
-  forearms: { low: 6, high: 10, target: 8 },
-  legs: { low: 12, high: 16, target: 14 },
+const ADVANCED_VOLUME = {
+  back: [14, 16, 15],
+  core: [8, 10, 9],
+  forearms: [8, 10, 9],
+  legs: [14, 16, 15],
 };
 
 function emptyState() {
@@ -132,6 +138,8 @@ function validProfile(profile) {
     && numberIn(profile.height, 80, 250) && numberIn(profile.weight, 25, 400)
     && Object.hasOwn(ACTIVITY, profile.activity)
     && typeof profile.goal === 'string' && Object.hasOwn(GOALS, normalizeGoal(profile.goal))
+    && (!Object.hasOwn(profile, 'experience') || (typeof profile.experience === 'string'
+      && Object.hasOwn(TRAINING_EXPERIENCES, profile.experience)))
     && FOCUS_MODES.includes(profile.focus) && basalMetabolism(profile) > 0
     && (!Object.hasOwn(profile, 'calorieAdjustment') || Number.isFinite(profile.calorieAdjustment))
     && (!Object.hasOwn(profile, 'priorities') || (Array.isArray(profile.priorities)
@@ -319,7 +327,7 @@ function validState(data) {
     && (!Object.hasOwn(data, 'cardio') || validEntries(data.cardio, validCardio))
     && validEntries(nutrition, row => validFood(row) && (!Object.hasOwn(row, 'name') || validFoodName(row.name)))
     && validEntries(sets, row => validId(row.session) && GROUP_NAMES.has(row.group)
-      && numberIn(row.weight, 0, 1000) && numberIn(row.reps, 1, 200, true) && numberIn(row.rir, 0, 3, true)
+      && numberIn(row.weight, 0, MAX_SET_WEIGHT) && numberIn(row.reps, 1, 200, true) && numberIn(row.rir, 0, 3, true)
       && (!Object.hasOwn(row, 'warmup') || typeof row.warmup === 'boolean')
       && (row.exercise == null || (typeof row.exercise === 'string' && row.exercise.length <= MAX_EXERCISE_LENGTH)))
     && validEntries(weights, row => numberIn(row.weight, 25, 400))
@@ -336,7 +344,7 @@ function stateWithDefaults(saved) {
   if (!validState(data)) throw new Error('Invalid Plus Fit data');
   const defaults = emptyState();
   return { ...defaults, ...data, settings: { ...defaults.settings, ...data.settings },
-    profile: data.profile ? { calorieAdjustment: 0, priorities: [], ...data.profile,
+    profile: data.profile ? { calorieAdjustment: 0, priorities: [], experience: DEFAULT_EXPERIENCE, ...data.profile,
       goal: normalizeGoal(data.profile.goal) } : null };
 }
 
@@ -345,20 +353,25 @@ function basalMetabolism(profile) {
   return 10 * profile.weight + 6.25 * profile.height - 5 * profile.age + offset;
 }
 
-function goalPlan(goal) {
+function goalPlan(goal, experience = DEFAULT_EXPERIENCE) {
   const key = normalizeGoal(goal);
+  if (key === 'bulk_lean' && experience === 'advanced') return ADVANCED_BULK;
   return Object.hasOwn(GOALS, key) ? GOALS[key] : GOALS.maintain;
 }
 
+function goalPace(plan) {
+  return plan.pace ? '+' + plan.pace.map(pretty).join('–') : signed(plan.weekly);
+}
+
 function unboundedCalories(profile) {
-  const plan = goalPlan(profile.goal);
+  const plan = goalPlan(profile.goal, profile.experience);
   const tdee = basalMetabolism(profile) * ACTIVITY[profile.activity];
   return Math.round(tdee + plan.calories + (profile.calorieAdjustment ?? 0));
 }
 
 function targets(profile) {
   return { calories: Math.max(CALORIE_FLOORS[profile.sex], unboundedCalories(profile)),
-    protein: Math.round(profile.weight * goalPlan(profile.goal).protein) };
+    protein: Math.round(profile.weight * goalPlan(profile.goal, profile.experience).protein) };
 }
 
 function visibleGroups(profile) {
@@ -369,20 +382,19 @@ function visibleSets(data) {
   return data.profile?.focus === 'upper' ? data.sets.filter(row => row.group !== 'legs') : data.sets;
 }
 
-function priorityVolume(goal) {
-  return goal === 'cut_aggressive' ? { low: 12, high: 13, target: 12 } : { low: 14, high: 16, target: 15 };
+function scaledVolume([min, max, baseline], goal) {
+  const factor = goal === 'cut_aggressive' ? .8 : goal === 'cut_mild' ? .9 : 1;
+  return { low: Math.round(min * factor), high: Math.round(max * factor), target: Math.round(baseline * factor) };
 }
 
 function volumeGoal(profile, group) {
-  const goal = profile?.goal ?? 'maintain';
+  const experience = profile?.experience ?? DEFAULT_EXPERIENCE;
+  const level = TRAINING_EXPERIENCES[experience];
   const minimalLegs = group === 'legs' && profile?.focus === 'upper_min_legs';
   const priority = !minimalLegs && (profile?.priorities?.includes(group) ?? false);
-  if (priority) return { ...priorityVolume(goal), priority };
-
-  const scheme = minimalLegs ? { low: 4, high: 6, target: 5 } : WEEKLY_VOLUME[group] ?? WEEKLY_VOLUME.base;
-  const target = group === 'chest' && goal === 'bulk_lean' ? 10 : scheme.target;
-  if (goal !== 'cut_aggressive' || group === 'chest') return { ...scheme, target, priority };
-  return { low: Math.round(scheme.low * .8), high: Math.round(scheme.high * .8), target: Math.round(target * .8), priority };
+  const baseline = minimalLegs ? level.minimalLegs : priority ? level.priority
+    : (experience === 'advanced' ? ADVANCED_VOLUME[group] : undefined) ?? level.base;
+  return { ...scaledVolume(baseline, normalizeGoal(profile?.goal)), priority };
 }
 
 function rangeText({ low, high }) {
@@ -560,15 +572,26 @@ function completedExerciseSessions(data, slot) {
     ...metrics(rows),
     last: rows.reduce((time, row) => Math.max(time, row.at), 0),
     hard: rows.some(row => row.rir <= 1),
+    rows,
   })).sort((a, b) => b.last - a.last);
 }
 
-function hasPlateau(sessions) {
-  const latest = sessions.slice(0, 3);
-  return latest.length === 3 && latest.every((session, index) => {
+function hasPlateau(sessions, experience = DEFAULT_EXPERIENCE) {
+  const advanced = experience === 'advanced';
+  const count = advanced ? 4 : 3;
+  const latest = sessions.slice(0, count);
+  const byLoad = (a, b) => b.weight - a.weight || b.reps - a.reps;
+  return latest.length === count && latest.every((session, index) => {
     const preceding = latest[index + 1];
-    return session.hard && (!preceding ||
-      (session.peak <= preceding.peak && session.tonnage <= preceding.tonnage + 1e-7));
+    if (!session.hard) return false;
+    if (!preceding) return true;
+    if (session.peak > preceding.peak) return false;
+    if (!advanced) return session.tonnage <= preceding.tonnage + 1e-7;
+
+    const previous = [...preceding.rows].sort(byLoad);
+    const current = [...session.rows].sort(byLoad);
+    return !current.some((row, i) => previous[i] && row.weight >= previous[i].weight && row.reps >= previous[i].reps
+      && (row.weight > previous[i].weight || row.reps > previous[i].reps));
   });
 }
 
@@ -656,7 +679,8 @@ function weeklyCheckIn(data, date) {
   if (!comparison) return { status: 'insufficient' };
   const { profile } = data;
   const actualWeeklyChange = comparison.after - comparison.before;
-  const targetWeeklyChange = goalPlan(profile.goal).weekly;
+  const plan = goalPlan(profile.goal, profile.experience);
+  const targetWeeklyChange = plan.weekly;
   const difference = actualWeeklyChange - targetWeeklyChange;
   const nextDate = data.lastCheckIn ? shiftDay(data.lastCheckIn, 7) : null;
   const locked = nextDate !== null && date < nextDate;
@@ -665,7 +689,7 @@ function weeklyCheckIn(data, date) {
   const nextCalories = Math.max(CALORIE_FLOORS[profile.sex], currentCalories + suggested);
   const delta = nextCalories - currentCalories;
   const adjustment = (profile.calorieAdjustment ?? 0) + nextCalories - unboundedCalories(profile);
-  return { status: 'ready', ...comparison, actualWeeklyChange, targetWeeklyChange,
+  return { status: 'ready', ...comparison, actualWeeklyChange, targetWeeklyChange, targetPace: goalPace(plan),
     nextDate, locked, suggested, delta, nextCalories, adjustment };
 }
 
@@ -1532,7 +1556,20 @@ function showWarmUp(open) {
   renderWarmUp();
 }
 
-function trainingAdvice(rows, range, goal) {
+function weightStep(group, experience = DEFAULT_EXPERIENCE) {
+  return experience === 'advanced' && ['biceps', 'triceps', 'shoulders', 'core', 'forearms'].includes(group) ? 1.25 : 2.5;
+}
+
+function renderWeightSteps(form, step) {
+  for (const button of form.querySelectorAll('[data-action="weight"]')) {
+    const decrement = Number(button.dataset.value) < 0;
+    button.dataset.value = String(decrement ? -step : step);
+    button.textContent = signed(decrement ? -step : step) + ' кг';
+    button.setAttribute('aria-label', (decrement ? 'Уменьшить' : 'Увеличить') + ' вес на ' + pretty(step) + ' кг');
+  }
+}
+
+function trainingAdvice(rows, range, goal, step) {
   const onCut = goal === 'cut_mild' || goal === 'cut_aggressive';
   const note = onCut ? '<p>На дефиците удержание прошлых повторений и веса — уже победа.</p>' : '';
   if (!rows.length) return '<p>Запишите рабочие подходы и завершите тренировку, чтобы получить первую цель.</p>' + note;
@@ -1541,8 +1578,8 @@ function trainingAdvice(rows, range, goal) {
   const { previous, rangeComplete, next } = progression(rows, range);
   const summary = previous.join(' / ');
   if (rangeComplete) {
-    const nextWeight = rows.every(row => row.weight <= 997.5)
-      ? 'Добавьте +2,5 кг и начните с ≈ ' + min + ' повторений.'
+    const nextWeight = rows.every(row => row.weight + step <= MAX_SET_WEIGHT)
+      ? 'Добавьте ' + signed(step) + ' кг и начните с ≈ ' + min + ' повторений.'
       : 'Прибавка превысит предел записи в 1 000 кг.';
     return '<p><b>Диапазон ' + min + '–' + max + ' закрыт (' + summary + ')!</b> ' + nextWeight + '</p>' + note;
   }
@@ -1585,11 +1622,13 @@ function renderTraining() {
   const sets = currentExerciseSets(state, slot);
   const range = state.repRanges[slot] ?? defaultRepRange(group);
   $('#rep-range').value = range;
-  $('#training-advice').innerHTML = trainingAdvice(previous, REP_RANGES[range], state.profile?.goal);
+  const step = weightStep(group, state.profile?.experience);
+  renderWeightSteps(form, step);
+  $('#training-advice').innerHTML = trainingAdvice(previous, REP_RANGES[range], state.profile?.goal, step);
   const cue = $('#training-rir');
   cue.textContent = rirCue(group);
   cue.hidden = !cue.textContent;
-  $('#training-plateau').hidden = !hasPlateau(completedExerciseSessions(state, slot));
+  $('#training-plateau').hidden = !hasPlateau(completedExerciseSessions(state, slot), state.profile?.experience);
   $('#record-badge').hidden = recordBadgeExercise !== slot;
   const note = $('#group-note');
   const savedNote = state.notes[slot] ?? '';
@@ -1863,7 +1902,7 @@ function renderCheckIn() {
   } else {
     summary.textContent = 'Средний вес: ' + pretty(check.before) + ' → ' + pretty(check.after)
       + ' кг. За неделю ' + signed(check.actualWeeklyChange) + ' кг при цели '
-      + signed(check.targetWeeklyChange) + ' кг.';
+      + check.targetPace + ' кг.';
     why.hidden = explanation.hidden = false;
     const basis = 'Сравниваем средние за две недели, чтобы сгладить суточные колебания веса. ';
     if (check.locked) {
@@ -1908,8 +1947,10 @@ function renderProgress() {
   const weekly = aggregateWeek(rows, day);
   const groups = visibleGroups(state.profile);
   const goal = state.profile?.goal ?? 'maintain';
-  $('#weekly-description').textContent = goalPlan(goal).label + ' · приоритет '
-    + rangeText(priorityVolume(goal)) + ' рабочих подходов.';
+  const experience = state.profile?.experience ?? DEFAULT_EXPERIENCE;
+  const level = TRAINING_EXPERIENCES[experience];
+  $('#weekly-description').textContent = goalPlan(goal, experience).label + ' · ' + level.label + ' · приоритет '
+    + rangeText(scaledVolume(level.priority, goal)) + ' рабочих подходов.';
   const volume = groups.map(([group, name]) => {
     const count = weekly.get(group) ?? 0;
     const { low, high, target, priority } = volumeGoal(state.profile, group);
@@ -1967,10 +2008,13 @@ function updatePriorityOptions(form) {
 
 function updateGoalHint(form) {
   const goal = form.elements.goal.value;
-  const plan = goalPlan(goal);
-  const pace = plan.weekly === 0 ? 'Стабильный вес' : 'Ориентир ' + signed(plan.weekly) + ' кг/нед';
+  const experience = form.elements.experience.value;
+  const bulk = goalPlan('bulk_lean', experience);
+  form.querySelector('option[value="bulk_lean"]').textContent = bulk.label + ' (' + goalPace(bulk) + ' кг/нед)';
+  const plan = goalPlan(goal, experience);
+  const pace = plan.weekly === 0 ? 'Стабильный вес' : 'Ориентир ' + goalPace(plan) + ' кг/нед';
   const context = goal === 'cut_aggressive' ? ' Недельный объём снижен примерно на 20% для восстановления.'
-    : goal === 'cut_mild' ? ' Ориентир в тренировках — сохранить силу.' : '';
+    : goal === 'cut_mild' ? ' Недельный объём снижен примерно на 10% для сохранения силы.' : '';
   form.querySelector('#goal-training-hint').textContent = pace + ' · ' + signed(plan.calories)
     + ' ккал от суточного расхода · белок ' + pretty(plan.protein) + ' г/кг.' + context;
 }
@@ -1996,7 +2040,7 @@ function saveProfile(form) {
   const priorities = visibleGroups({ focus: fields.focus }).map(([group]) => group)
     .filter(group => Object.hasOwn(fields, 'priority-' + group));
   const profile = { sex: fields.sex, age: numeric(fields.age), height: numeric(fields.height), weight: numeric(fields.weight),
-    activity: fields.activity, goal: fields.goal, focus: fields.focus, priorities };
+    activity: fields.activity, goal: fields.goal, focus: fields.focus, experience: fields.experience, priorities };
   if (priorities.length > MAX_PRIORITIES) {
     formError(form, 'Выберите не более трёх приоритетных групп.');
     return;
@@ -2380,7 +2424,7 @@ function saveSet(form) {
   const weight = numeric(fields.weight);
   const reps = numeric(fields.reps);
   const rir = numeric(fields.rir);
-  if (!numberIn(weight, 0, 1000) || !numberIn(reps, 1, 200, true) || !numberIn(rir, 0, 3, true)
+  if (!numberIn(weight, 0, MAX_SET_WEIGHT) || !numberIn(reps, 1, 200, true) || !numberIn(rir, 0, 3, true)
       || !visibleGroups(state.profile).some(([group]) => group === fields.group)) {
     formError(form, 'Проверьте вес (0–1000 кг), повторения (1–200) и запас повторений.');
     return;
@@ -2729,7 +2773,7 @@ function onClick(event) {
     case 'weight': {
       const field = $('#set-weight');
       const weight = numeric(field.value);
-      field.value = Math.max(0, Math.min(1000, Math.round(((Number.isFinite(weight) ? weight : 0) + Number(value)) * 100) / 100));
+      field.value = Math.max(0, Math.min(MAX_SET_WEIGHT, Math.round(((Number.isFinite(weight) ? weight : 0) + Number(value)) * 100) / 100));
       saveSetDraft(field.form);
       renderWarmUp();
       break;
@@ -2776,7 +2820,7 @@ function onChange(event) {
   } else if (field.form?.id === 'profile-data' && (field.name === 'focus' || field.dataset.priority)) {
     updatePriorityOptions(field.form);
     saveDraft(field.form);
-  } else if (field.form?.id === 'profile-data' && field.name === 'goal') {
+  } else if (field.form?.id === 'profile-data' && (field.name === 'goal' || field.name === 'experience')) {
     updateGoalHint(field.form);
     saveDraft(field.form);
   } else if (field.name === 'theme' || field.id === 'sound') {
